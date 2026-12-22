@@ -17,6 +17,7 @@ from app.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin, _utc_now
 from app.schemas.common import (
     ClaimStatus,
     ClassificationModality,
+    ClassificationReviewStatus,
     HazardType,
     IncidentStatus,
     ReportIngestionStatus,
@@ -39,21 +40,38 @@ class CivilianReport(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     client_submission_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), unique=True, nullable=True
     )
+    is_sos: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     raw_title: Mapped[str | None] = mapped_column(Text, nullable=True)
-    raw_description: Mapped[str] = mapped_column(Text, nullable=False)
+    raw_description: Mapped[str | None] = mapped_column(Text, nullable=True)
     reported_hazard_hint: Mapped[HazardType | None] = mapped_column(
         SAEnum(HazardType, name="hazard_type", values_callable=_enum_values),
         nullable=True,
     )
+    photo_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     media_urls: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, default=list)
-    location: Mapped[str] = mapped_column(Geography("Point", 4326), nullable=False)
+    media_metadata: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    location: Mapped[str | None] = mapped_column(Geography("Point", 4326), nullable=True)
     location_accuracy_m: Mapped[float | None] = mapped_column(Float, nullable=True)
+    location_captured_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    location_source: Mapped[str | None] = mapped_column(Text, nullable=True, default="gps")
+    is_last_known_location: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    location_unavailable: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    requires_location_assistance: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    location_uncertainty_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     address_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     ward_or_zone: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_guest_submission: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    guest_session_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     ingestion_status: Mapped[ReportIngestionStatus] = mapped_column(
         SAEnum(ReportIngestionStatus, name="report_ingestion_status", values_callable=_enum_values),
         nullable=False,
         default=ReportIngestionStatus.RECEIVED,
+    )
+    processing_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_processed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )
     reported_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_utc_now
@@ -74,6 +92,8 @@ class Incident(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         nullable=False,
         default=HazardType.OTHER,
     )
+    secondary_categories: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, default=list)
+    supporting_evidence: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     severity_level: Mapped[SeverityLevel] = mapped_column(
         SAEnum(SeverityLevel, name="severity_level", values_callable=_enum_values),
         nullable=False,
@@ -84,7 +104,30 @@ class Incident(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         nullable=False,
         default=IncidentStatus.REPORTED,
     )
-    centroid_location: Mapped[str] = mapped_column(Geography("Point", 4326), nullable=False)
+    initial_location: Mapped[str | None] = mapped_column(Geography("Point", 4326), nullable=True)
+    centroid_location: Mapped[str | None] = mapped_column(Geography("Point", 4326), nullable=True)
+    location_uncertain: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    location_uncertainty_m: Mapped[float | None] = mapped_column(Float, nullable=True)
+    location_assistance_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    outside_city_boundary: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    city_boundary_status: Mapped[str] = mapped_column(
+        Text, nullable=False, default="inside_approximate_boundary"
+    )
+    is_all_department_broadcast: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    requires_verification: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    verified_by_profile_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("profiles.id", ondelete="SET NULL"), nullable=True
+    )
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    verification_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    phase3_contract_version: Mapped[str] = mapped_column(Text, nullable=False, default="v1")
+    location_corrected_by_profile_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("profiles.id", ondelete="SET NULL"), nullable=True
+    )
+    location_corrected_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    location_correction_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     affected_radius_m: Mapped[float] = mapped_column(Float, nullable=False, default=100.0)
     affected_area: Mapped[str | None] = mapped_column(Geography("Polygon", 4326), nullable=True)
     report_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
@@ -96,6 +139,7 @@ class Incident(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         DateTime(timezone=True), nullable=False, default=_utc_now
     )
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    is_simulated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
 
 
@@ -138,10 +182,15 @@ class IncidentClassification(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     civilian_report_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("civilian_reports.id", ondelete="CASCADE"), nullable=True
     )
+    primary_category: Mapped[HazardType | None] = mapped_column(
+        SAEnum(HazardType, name="hazard_type", values_callable=_enum_values),
+        nullable=True,
+    )
     hazard_type: Mapped[HazardType] = mapped_column(
         SAEnum(HazardType, name="hazard_type", values_callable=_enum_values),
         nullable=False,
     )
+    secondary_categories: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, default=list)
     severity_level: Mapped[SeverityLevel] = mapped_column(
         SAEnum(SeverityLevel, name="severity_level", values_callable=_enum_values),
         nullable=False,
@@ -153,6 +202,30 @@ class IncidentClassification(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     confidence_score: Mapped[Decimal] = mapped_column(Numeric(5, 4), nullable=False)
     model_name: Mapped[str] = mapped_column(Text, nullable=False)
     model_version: Mapped[str] = mapped_column(Text, nullable=False)
+    incident_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    supporting_evidence: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    evidence_conflicts: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, default=list)
+    suggested_capabilities: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, default=list)
+    recommended_departments: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, default=list)
+    review_status: Mapped[ClassificationReviewStatus] = mapped_column(
+        SAEnum(
+            ClassificationReviewStatus,
+            name="classification_review_status",
+            values_callable=_enum_values,
+        ),
+        nullable=False,
+        default=ClassificationReviewStatus.AUTO_ACCEPTED,
+    )
+    requires_human_review: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    uncertainty_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    classification_source: Mapped[str] = mapped_column(
+        Text, nullable=False, default="multimodal_llm"
+    )
+    provider_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_mock_provider: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    fallback_used: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    error_detail: Mapped[str | None] = mapped_column(Text, nullable=True)
     raw_labels: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     is_current: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     classified_by_profile_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -212,9 +285,72 @@ class SupportingDepartmentAssignment(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         nullable=False,
         default=SupportAssignmentStatus.REQUESTED,
     )
+    is_auto_notified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    notification_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    routing_rule_code: Mapped[str | None] = mapped_column(Text, nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     assigned_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_utc_now
     )
     responded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class IncidentDepartmentState(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "incident_department_states"
+
+    incident_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("incidents.id", ondelete="CASCADE"), nullable=False
+    )
+    department_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("departments.id", ondelete="RESTRICT"), nullable=False
+    )
+    responsibility_role: Mapped[str] = mapped_column(Text, nullable=False, default="primary")
+    is_lead: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_auto_notified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    notification_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    routing_rule_code: Mapped[str | None] = mapped_column(Text, nullable=True)
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    acknowledged_by_profile_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("profiles.id", ondelete="SET NULL"), nullable=True
+    )
+
+
+class IncidentProcessingEvent(UUIDPrimaryKeyMixin, Base):
+    __tablename__ = "incident_processing_events"
+
+    incident_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("incidents.id", ondelete="CASCADE"), nullable=True
+    )
+    civilian_report_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("civilian_reports.id", ondelete="CASCADE"), nullable=True
+    )
+    event_type: Mapped[str] = mapped_column(Text, nullable=False)
+    actor_profile_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("profiles.id", ondelete="SET NULL"), nullable=True
+    )
+    department_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("departments.id", ondelete="SET NULL"), nullable=True
+    )
+    provider_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_mock_provider: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    processing_status: Mapped[str] = mapped_column(Text, nullable=False, default="completed")
+    error_detail: Mapped[str | None] = mapped_column(Text, nullable=True)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utc_now
+    )
+
+
+class IntelligencePolicy(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "intelligence_policies"
+
+    policy_version: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    min_cluster_size: Mapped[int] = mapped_column(Integer, nullable=False, default=2)
+    boundary_name: Mapped[str] = mapped_column(Text, nullable=False)
+    is_approximate_boundary: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    boundary_geojson: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    category_tolerances: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)

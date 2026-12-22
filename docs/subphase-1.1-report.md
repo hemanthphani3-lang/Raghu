@@ -149,22 +149,24 @@ Verified both via `TestClient` and live `uvicorn` HTTP execution:
 | :--- | :--- |
 | `GET /health` | Returns `200 OK` with `status="ok"`, `service="pravah-api"`, `version="0.1.0"`, `database_configured=false`, UTC `timestamp` (no secrets exposed). |
 | `GET /api/v1/health/database` | Returns `200 OK` with `status="unconfigured"`, `configured=false`, `reachable=false`, `backend="postgresql+psycopg"`, and a clear message that Supabase PostgreSQL connectivity is unconfigured (returns sanitized `503` without secrets if configured and unreachable). |
-| `GET /api/v1/departments` | Returns `200 OK` with `source="reference_catalog"`, `pagination.total=8`, and all 8 Visakhapatnam departments; supports validated `active_only`, `category`, `limit`, and `offset` parameters. |
+| `GET /api/v1/departments` | Returns `200 OK` with `source="reference_catalog"` (or `"database"` when configured), `pagination.total=5` for the five finalized Visakhapatnam departments; supports validated `active_only`, `category`, `limit`, and `offset` parameters. |
 | `GET /docs`, `GET /api/v1/openapi.json` | Interactive OpenAPI/Swagger documentation and JSON specification. |
 
 ---
 
 ## 5. Database Migrations Prepared
 
-Seven sequential PostgreSQL + PostGIS migration scripts prepared in `infrastructure/supabase/migrations/` covering all 29 normalized entities:
+Nine sequential PostgreSQL + PostGIS migration scripts prepared in `infrastructure/supabase/migrations/` (plus `infrastructure/supabase/apply_migrations.py`) covering all 29 normalized entities:
 
-- `0001_extensions_and_types.sql`: `pgcrypto`, `postgis`, `set_updated_at()`, 26 enums.
+- `0001_extensions_and_types.sql`: `pgcrypto`, `postgis`, `set_updated_at()`, domain enums (including `transport`).
 - `0002_identity_and_organization.sql`: `roles`, `departments`, `profiles`, `rescue_teams`, `rescue_personnel`.
 - `0003_incident_intelligence.sql`: `civilian_reports`, `incidents`, `incident_report_associations`, `incident_classifications`, `incident_claims` (with `uq_active_incident_claim` partial unique index for atomic claiming), `supporting_department_assignments`.
 - `0004_resource_management.sql`: `resources`, `resource_capabilities`, `incident_resource_requirements`, `resource_availability_records`, `resource_requests`, `external_resource_requests`.
 - `0005_optimization_and_deployment.sql`: `urgency_configurations`, `urgency_assessment_records`, `allocation_plans` (`plan_group_id`, `plan_version`, `parent_plan_id`, before/after metrics), `allocation_assignments` (`change_type`, `previous_incident_id`, `previous_quantity`), `rescue_missions`, `mission_updates`, `location_updates`, plus deferred FK from `resource_availability_records`.
 - `0006_coordination_and_monitoring.sql`: `communication_channels`, `channel_memberships`, `messages`, `notifications`, `audit_records`.
-- `0007_seed_reference_data.sql`: Reference roles, 8 Visakhapatnam departments, and inactive draft urgency configuration placeholder.
+- `0007_seed_reference_data.sql`: Reference roles, 5 finalized Visakhapatnam departments, and inactive draft urgency configuration placeholder.
+- `0008_amendment_schema_and_enums.sql`: Incremental enum/column additions for One-Tap SOS, optional photo/text, location timestamps/correction, multimodal LLM classification fields, and `alert_scope`.
+- `0009_amendment_departments_and_deactivation.sql`: Idempotent upsert of the 5 finalized departments and non-destructive deactivation (`is_active = FALSE`) of excluded departments.
 
 ---
 
@@ -174,15 +176,15 @@ Shared Pydantic v2 contracts (`backend/app/schemas/`), TypeScript contract mirro
 
 1. Authentication and profile information (`auth.py`)
 2. Department records (`department.py`)
-3. Civilian incident reports (`incident.py`)
-4. Incident classification results (`incident.py`)
+3. Civilian incident reports & One-Tap SOS / location correction (`incident.py`)
+4. Multimodal incident classification results (`incident.py`)
 5. Resource records and availability (`resource.py`)
 6. Urgency scores (`optimization.py`)
 7. Allocation plans (`optimization.py`)
 8. Rescue missions (`mission.py`)
 9. Interdepartmental messages (`coordination.py`)
-10. Resource requests (`resource.py`)
-11. Notifications (`coordination.py`)
+10. Resource & assistance requests (`resource.py`, `incident.py`)
+11. Targeted, broadcast, and claim notifications (`coordination.py`)
 
 ---
 
@@ -204,10 +206,10 @@ To run tests:
 
 ## 8. Actual Test Results
 
-Executed `.\.venv\Scripts\python.exe -m pytest -v` in `y:\Raghu\backend`:
+Executed `.\.venv\Scripts\python.exe -m pytest -v` in `y:\Raghu\backend` (details in `docs/subphase-1.1-amendment-report.md`):
 
-- **Collected:** 25 tests
-- **Passed:** 23 tests (`test_app_startup.py`, `test_auth_and_db_deps.py`, `test_config.py`, `test_departments.py`, `test_health.py`, `test_validation_and_errors.py`, plus live `test_live_supabase_auth_and_jwks_reachable`)
+- **Collected:** 28 tests
+- **Passed:** 26 tests (`test_app_startup.py`, `test_auth_and_db_deps.py`, `test_config.py`, `test_departments.py`, `test_health.py`, `test_validation_and_errors.py`, plus live `test_live_supabase_auth_and_jwks_reachable`)
 - **Skipped (Pending `DATABASE_URL`):** 2 PostgreSQL/schema integration tests (`test_supabase_integration.py` skipped explicitly because `DATABASE_URL` is not yet configured in `backend/.env`)
 - **Failed:** 0
 
@@ -226,8 +228,8 @@ Executed `.\.venv\Scripts\python.exe -m pytest -v` in `y:\Raghu\backend`:
 ## 10. Requirements Remaining for Subphase 1.2
 
 1. Provide `DATABASE_URL` (PostgreSQL URI with password) and `SUPABASE_SERVICE_ROLE_KEY` in gitignored `backend/.env`.
-2. Apply migrations `0001` through `0007` using `infrastructure/supabase/apply_migrations.py` and verify all 25 tests in `pytest -v` pass against live Supabase PostgreSQL + PostGIS.
+2. Apply migrations `0001` through `0009` using `infrastructure/supabase/apply_migrations.py` and verify all 28 tests in `pytest -v` pass against live Supabase PostgreSQL + PostGIS.
 3. Add Supabase-specific auth trigger (`auth.users` -> `public.profiles`), `profiles.id` -> `auth.users(id)` FK, and department-scoped Row Level Security (RLS) policies.
 4. Implement real Supabase JWT validation (via JWKS `ES256`) and department/role RBAC resolution in `backend/app/auth/`.
-5. Switch `DepartmentService` to query PostgreSQL (`source="database"`) and implement transactional CRUD/endpoints for civilian reporting, atomic incident claiming, resource availability reservations, messaging, and notifications.
-6. Confirm unresolved schema assumptions (exact 8 Visakhapatnam department details, jurisdiction polygons, and capability dictionary) with project stakeholders.
+5. Wire PostgreSQL persistence for civilian reporting, atomic incident claiming, resource availability reservations, messaging, and notifications.
+6. Confirm unresolved schema assumptions (jurisdiction polygons and capability dictionary) with project stakeholders.

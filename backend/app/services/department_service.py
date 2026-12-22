@@ -1,24 +1,36 @@
-"""Department catalog service serving the eight Visakhapatnam response departments."""
+"""Department catalog service supporting database-configurable department availability."""
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Sequence
 from datetime import datetime, timezone
 from uuid import UUID
 
+from sqlalchemy import literal_column, select
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session, sessionmaker
+
 from app.core.config import Settings
+from app.db.session import get_session_factory
+from app.models.identity import Department
 from app.schemas.common import DepartmentCategory, GeoPoint, PaginationMeta
 from app.schemas.department import DepartmentListResponse, DepartmentResponse
 
+logger = logging.getLogger("pravah.departments")
+
 _SEED_TIMESTAMP = datetime(2026, 12, 22, 0, 0, 0, tzinfo=timezone.utc)
 
+# Five finalized active Visakhapatnam departments for database-independent Subphase 1.1 fallback.
+# Existing UUIDs (.0001, .0002, .0003, .0006) are preserved; Transport Department uses .0009.
 _REFERENCE_DEPARTMENTS: tuple[DepartmentResponse, ...] = (
     DepartmentResponse(
         id=UUID("11111111-1111-4111-8111-000000000001"),
         code="police",
-        name="Visakhapatnam City Police",
-        short_name="VSP Police",
+        name="Police Department",
+        short_name="Police",
         category=DepartmentCategory.LAW_ENFORCEMENT,
-        description="Law and order, traffic corridor clearance, perimeter security, and crowd evacuation coordination.",
+        description="Law and order, traffic corridor clearance, perimeter security, and crowd evacuation coordination in Visakhapatnam.",
         headquarters_address="Police Commissionerate, Suryabagh, Visakhapatnam",
         headquarters_location=GeoPoint(latitude=17.7118, longitude=83.3025),
         is_active=True,
@@ -28,10 +40,10 @@ _REFERENCE_DEPARTMENTS: tuple[DepartmentResponse, ...] = (
     DepartmentResponse(
         id=UUID("11111111-1111-4111-8111-000000000002"),
         code="fire_rescue",
-        name="AP State Disaster Response & Fire Services (Visakhapatnam)",
-        short_name="Fire & Rescue",
+        name="Fire and Emergency Services",
+        short_name="Fire & Emergency",
         category=DepartmentCategory.FIRE_RESCUE,
-        description="Fire suppression, industrial/structural search and rescue, and rapid extrication.",
+        description="Fire suppression, structural/urban search and rescue, and rapid emergency extrication.",
         headquarters_address="District Fire Office, Marripalem, Visakhapatnam",
         headquarters_location=GeoPoint(latitude=17.7385, longitude=83.2584),
         is_active=True,
@@ -41,10 +53,10 @@ _REFERENCE_DEPARTMENTS: tuple[DepartmentResponse, ...] = (
     DepartmentResponse(
         id=UUID("11111111-1111-4111-8111-000000000003"),
         code="medical_health",
-        name="District Medical & Health / 108 EMS",
-        short_name="Medical & 108",
+        name="Medical and Health Services",
+        short_name="Medical & Health",
         category=DepartmentCategory.MEDICAL_HEALTH,
-        description="Pre-hospital triage, 108 ambulance dispatch, mass casualty staging, and hospital bed routing.",
+        description="Pre-hospital triage, emergency ambulance dispatch, casualty staging, and hospital bed routing.",
         headquarters_address="King George Hospital Campus, Maharanipeta, Visakhapatnam",
         headquarters_location=GeoPoint(latitude=17.7077, longitude=83.3069),
         is_active=True,
@@ -52,27 +64,14 @@ _REFERENCE_DEPARTMENTS: tuple[DepartmentResponse, ...] = (
         updated_at=_SEED_TIMESTAMP,
     ),
     DepartmentResponse(
-        id=UUID("11111111-1111-4111-8111-000000000004"),
-        code="municipal_gvmc",
-        name="Greater Visakhapatnam Municipal Corporation (GVMC) Engineering",
-        short_name="GVMC",
-        category=DepartmentCategory.MUNICIPAL,
-        description="Urban flood pumping, storm-drain de-silting, fallen tree and debris clearance, and civic shelters.",
-        headquarters_address="GVMC Main Office, Tenneti Bhavan, Asilmetta, Visakhapatnam",
-        headquarters_location=GeoPoint(latitude=17.7267, longitude=83.3105),
-        is_active=True,
-        created_at=_SEED_TIMESTAMP,
-        updated_at=_SEED_TIMESTAMP,
-    ),
-    DepartmentResponse(
-        id=UUID("11111111-1111-4111-8111-000000000005"),
-        code="ndr_sdrf",
-        name="NDRF / SDRF Disaster Response Force",
-        short_name="NDRF / SDRF",
-        category=DepartmentCategory.DISASTER_FORCE,
-        description="Specialized cyclone, flood boat rescue, collapsed structure urban search and rescue (USAR).",
-        headquarters_address="Disaster Response Staging Base, Madhurawada, Visakhapatnam",
-        headquarters_location=GeoPoint(latitude=17.8122, longitude=83.3568),
+        id=UUID("11111111-1111-4111-8111-000000000009"),
+        code="transport",
+        name="Transport Department",
+        short_name="Transport",
+        category=DepartmentCategory.TRANSPORT,
+        description="Emergency evacuation fleet mobilization, transit corridor rerouting, and heavy transport vehicle logistics.",
+        headquarters_address="District Transport Office, Madhavadhara, Visakhapatnam",
+        headquarters_location=GeoPoint(latitude=17.7445, longitude=83.2681),
         is_active=True,
         created_at=_SEED_TIMESTAMP,
         updated_at=_SEED_TIMESTAMP,
@@ -80,38 +79,12 @@ _REFERENCE_DEPARTMENTS: tuple[DepartmentResponse, ...] = (
     DepartmentResponse(
         id=UUID("11111111-1111-4111-8111-000000000006"),
         code="power_epdcl",
-        name="APEPDCL Power & Electrical Utility Response",
+        name="APEPDCL",
         short_name="APEPDCL",
         category=DepartmentCategory.POWER_UTILITY,
-        description="Emergency feeder isolation, downed high-voltage line safety, and hospital/shelter backup power.",
+        description="Emergency feeder isolation, downed high-voltage line safety, and critical facility backup power restoration.",
         headquarters_address="APEPDCL Corporate Office, Seethammadhara, Visakhapatnam",
         headquarters_location=GeoPoint(latitude=17.7413, longitude=83.3137),
-        is_active=True,
-        created_at=_SEED_TIMESTAMP,
-        updated_at=_SEED_TIMESTAMP,
-    ),
-    DepartmentResponse(
-        id=UUID("11111111-1111-4111-8111-000000000007"),
-        code="revenue_civil",
-        name="District Collectorate, Revenue & Civil Supplies",
-        short_name="Revenue & Relief",
-        category=DepartmentCategory.CIVIL_ADMINISTRATION,
-        description="Evacuation directives, relief camp administration, food/water logistics, and inter-agency escalation.",
-        headquarters_address="District Collectorate, Maharanipeta, Visakhapatnam",
-        headquarters_location=GeoPoint(latitude=17.7058, longitude=83.3092),
-        is_active=True,
-        created_at=_SEED_TIMESTAMP,
-        updated_at=_SEED_TIMESTAMP,
-    ),
-    DepartmentResponse(
-        id=UUID("11111111-1111-4111-8111-000000000008"),
-        code="coastal_industrial",
-        name="Coastal Security, Port & Industrial Hazmat Response",
-        short_name="Coastal & Hazmat",
-        category=DepartmentCategory.COASTAL_INDUSTRIAL,
-        description="Coastal/marine distress, port perimeter response, and industrial chemical/hazmat containment.",
-        headquarters_address="Visakhapatnam Port & Coastal Response Hub, Harbour Area",
-        headquarters_location=GeoPoint(latitude=17.6941, longitude=83.2856),
         is_active=True,
         created_at=_SEED_TIMESTAMP,
         updated_at=_SEED_TIMESTAMP,
@@ -120,10 +93,18 @@ _REFERENCE_DEPARTMENTS: tuple[DepartmentResponse, ...] = (
 
 
 class DepartmentService:
-    """Provides department records from reference catalog (Subphase 1.1) or DB (Subphase 1.2+)."""
+    """Queries active departments from PostgreSQL when configured, or from the fallback catalog."""
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        catalog: Sequence[DepartmentResponse] | None = None,
+        session_factory: sessionmaker[Session] | None = None,
+    ) -> None:
         self._settings = settings
+        self._catalog = tuple(catalog) if catalog is not None else _REFERENCE_DEPARTMENTS
+        self._session_factory = session_factory
 
     def list_departments(
         self,
@@ -133,9 +114,41 @@ class DepartmentService:
         limit: int = 20,
         offset: int = 0,
     ) -> DepartmentListResponse:
+        factory = self._session_factory or (
+            get_session_factory(self._settings) if self._settings.is_database_configured else None
+        )
+        if factory is not None:
+            try:
+                return self._list_from_database(
+                    factory,
+                    active_only=active_only,
+                    category=category,
+                    limit=limit,
+                    offset=offset,
+                )
+            except SQLAlchemyError:
+                logger.warning(
+                    "Database department query failed; falling back to reference catalog."
+                )
+
+        return self._list_from_catalog(
+            active_only=active_only,
+            category=category,
+            limit=limit,
+            offset=offset,
+        )
+
+    def _list_from_catalog(
+        self,
+        *,
+        active_only: bool,
+        category: DepartmentCategory | None,
+        limit: int,
+        offset: int,
+    ) -> DepartmentListResponse:
         filtered = [
             dept
-            for dept in _REFERENCE_DEPARTMENTS
+            for dept in self._catalog
             if (not active_only or dept.is_active)
             and (category is None or dept.category == category)
         ]
@@ -145,6 +158,73 @@ class DepartmentService:
             items=sliced,
             pagination=PaginationMeta(
                 total=len(filtered),
+                limit=limit,
+                offset=offset,
+            ),
+        )
+
+    def _list_from_database(
+        self,
+        factory: sessionmaker[Session],
+        *,
+        active_only: bool,
+        category: DepartmentCategory | None,
+        limit: int,
+        offset: int,
+    ) -> DepartmentListResponse:
+        stmt = select(
+            Department.id,
+            Department.code,
+            Department.name,
+            Department.short_name,
+            Department.category,
+            Department.description,
+            Department.contact_phone,
+            Department.contact_email,
+            Department.headquarters_address,
+            Department.is_active,
+            Department.created_at,
+            Department.updated_at,
+            literal_column("ST_Y(headquarters_location::geometry)").label("hq_lat"),
+            literal_column("ST_X(headquarters_location::geometry)").label("hq_lon"),
+        )
+        if active_only:
+            stmt = stmt.where(Department.is_active.is_(True))
+        if category is not None:
+            stmt = stmt.where(Department.category == category)
+        stmt = stmt.order_by(Department.code.asc())
+
+        with factory() as session:
+            rows = session.execute(stmt).all()
+
+        records = [
+            DepartmentResponse(
+                id=row.id,
+                code=row.code,
+                name=row.name,
+                short_name=row.short_name,
+                category=DepartmentCategory(row.category),
+                description=row.description,
+                contact_phone=row.contact_phone,
+                contact_email=row.contact_email,
+                headquarters_address=row.headquarters_address,
+                headquarters_location=(
+                    GeoPoint(latitude=float(row.hq_lat), longitude=float(row.hq_lon))
+                    if row.hq_lat is not None and row.hq_lon is not None
+                    else None
+                ),
+                is_active=row.is_active,
+                created_at=row.created_at,
+                updated_at=row.updated_at,
+            )
+            for row in rows
+        ]
+        sliced = records[offset : offset + limit]
+        return DepartmentListResponse(
+            source="database",
+            items=sliced,
+            pagination=PaginationMeta(
+                total=len(records),
                 limit=limit,
                 offset=offset,
             ),

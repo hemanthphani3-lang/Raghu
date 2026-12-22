@@ -1,0 +1,36 @@
+name: pravah_civilian_app
+description: "PRAVAH Civilian Mobile Application — Hazard Reporting & One-Tap SOS (Visakhapatnam)."
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.12.2
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  flutter_riverpod: ^2.6.1
+  dio: ^5.7.0
+  supabase_flutter: ^2.8.3
+  go_router: ^14.6.3
+  flutter_svg: ^2.0.16
+  connectivity_plus: ^6.1.1
+  flutter_secure_storage: ^9.2.4
+  geolocator: ^14.0.2
+  image_picker: ^1.2.4
+  sqflite: ^2.4.8
+  path_provider: ^2.1.6
+  path: ^1.9.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/branding/pravah_logo_mark.svg

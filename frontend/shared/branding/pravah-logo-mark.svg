@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" role="img" aria-label="PRAVAH Logo Mark (Replaceable Placeholder)">
+  <defs>
+    <linearGradient id="pravahBg" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#1E3A8A"/>
+    </linearGradient>
+    <linearGradient id="pravahWave" x1="14" y1="36" x2="50" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#2563EB"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="url(#pravahBg)"/>
+  <path d="M32 13L47 20V31.5C47 41.2 40.5 49.4 32 52C23.5 49.4 17 41.2 17 31.5V20L32 13Z" stroke="#E2E8F0" stroke-width="2.25" stroke-linejoin="round"/>
+  <path d="M21 34C24.2 30.8 27.6 30.8 31 33.8C34.4 36.8 38.2 36.8 43 32.5" stroke="url(#pravahWave)" stroke-width="3" stroke-linecap="round"/>
+  <path d="M22.5 40.5C25.5 38 28.5 38 31.8 40.2C35 42.4 38.5 42.2 41.5 39.2" stroke="#93C5FD" stroke-width="2.25" stroke-linecap="round"/>
+  <circle cx="32" cy="23.5" r="4" fill="#DC2626" stroke="#FEF2F2" stroke-width="1.5"/>
+</svg>

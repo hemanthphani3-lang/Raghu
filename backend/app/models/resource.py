@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, DateTime, Enum as SAEnum, ForeignKey, Integer, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, Enum as SAEnum, ForeignKey, Integer, Numeric, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -17,6 +17,7 @@ from app.schemas.common import (
     AvailabilityState,
     ExternalAgencyType,
     ExternalRequestStatus,
+    HazardType,
     PriorityLevel,
     RequirementStatus,
     ResourceRequestStatus,
@@ -51,6 +52,12 @@ class Resource(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     metadata_json: Mapped[dict[str, Any]] = mapped_column(
         "metadata", JSONB, nullable=False, default=dict
     )
+    travel_constraints: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    operational_eligible: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    location_updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utc_now
+    )
+    is_simulated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
 
 
@@ -66,11 +73,16 @@ class ResourceCapability(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     capability_code: Mapped[str] = mapped_column(Text, nullable=False)
     capability_name: Mapped[str] = mapped_column(Text, nullable=False)
     proficiency_level: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    capacity_per_unit: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    capacity_unit: Mapped[str] = mapped_column(Text, nullable=False, default="unit")
     specifications: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
 
 
 class IncidentResourceRequirement(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "incident_resource_requirements"
+    __table_args__ = (
+        UniqueConstraint("incident_id", "required_capability_code", name="uq_irr_incident_cap"),
+    )
 
     incident_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("incidents.id", ondelete="CASCADE"), nullable=False
@@ -87,10 +99,34 @@ class IncidentResourceRequirement(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         nullable=False,
         default=RequirementStatus.OPEN,
     )
+    source: Mapped[str] = mapped_column(Text, nullable=False, default="template_provisional")
+    capability_weight: Mapped[float] = mapped_column(Numeric(6, 2), nullable=False, default=1.0)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_simulated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_by_profile_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("profiles.id", ondelete="SET NULL"), nullable=True
     )
+
+
+class HazardDemandTemplate(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "hazard_demand_templates"
+    __table_args__ = (
+        UniqueConstraint("hazard_type", "required_capability_code", name="uq_hazard_template_cap"),
+    )
+
+    hazard_type: Mapped[HazardType] = mapped_column(
+        SAEnum(HazardType, name="hazard_type", values_callable=_enum_values),
+        nullable=False,
+    )
+    required_capability_code: Mapped[str] = mapped_column(Text, nullable=False)
+    preferred_department_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("departments.id", ondelete="SET NULL"), nullable=True
+    )
+    default_quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    priority_rank: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    capability_weight: Mapped[float] = mapped_column(Numeric(6, 2), nullable=False, default=1.0)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
 
 class ResourceAvailabilityRecord(UUIDPrimaryKeyMixin, TimestampMixin, Base):

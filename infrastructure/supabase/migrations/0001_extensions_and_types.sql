@@ -32,9 +32,10 @@ CREATE TYPE public.department_category AS ENUM (
     'law_enforcement',
     'fire_rescue',
     'medical_health',
+    'transport',
+    'power_utility',
     'municipal',
     'disaster_force',
-    'power_utility',
     'civil_administration',
     'coastal_industrial'
 );

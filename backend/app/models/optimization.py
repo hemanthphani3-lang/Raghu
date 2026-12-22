@@ -70,6 +70,22 @@ class UrgencyAssessmentRecord(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         nullable=False,
     )
     factor_breakdown: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    raw_factors: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    normalized_factors: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    factor_weights: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    weighted_contributions: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict
+    )
+    assessment_source: Mapped[str] = mapped_column(Text, nullable=False, default="provisional")
+    is_complete: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    unknown_factors: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, default=list)
+    verification_status: Mapped[str] = mapped_column(Text, nullable=False, default="provisional")
+    ranking_position: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    assessed_by_profile_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("profiles.id", ondelete="SET NULL"), nullable=True
+    )
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_simulated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     is_current: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     assessed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_utc_now
@@ -112,6 +128,25 @@ class AllocationPlan(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     projected_metrics: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     comparison_summary: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     constraints_snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    trigger_event: Mapped[str | None] = mapped_column(Text, nullable=True)
+    incident_state_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    resource_state_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    urgency_config_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    z1_unmet_demand: Mapped[float | None] = mapped_column(Float, nullable=True)
+    z2_travel_cost_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
+    z3_churn_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    solver_duration_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
+    optimality_proven: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    time_limit_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
+    unmet_demands: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, default=list)
+    explanation_summary: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    review_status: Mapped[str] = mapped_column(Text, nullable=False, default="pending_review")
+    review_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reviewed_by_profile_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("profiles.id", ondelete="SET NULL"), nullable=True
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    is_simulation: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_by_profile_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("profiles.id", ondelete="SET NULL"), nullable=True
     )
@@ -164,6 +199,14 @@ class AllocationAssignment(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         default=AssignmentStatus.PLANNED,
     )
     rationale: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    served_capabilities: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, default=list)
+    estimated_travel_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    travel_distance_m: Mapped[float | None] = mapped_column(Float, nullable=True)
+    travel_source: Mapped[str] = mapped_column(
+        Text, nullable=False, default="fallback_haversine_estimate"
+    )
+    explanation: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    review_status: Mapped[str] = mapped_column(Text, nullable=False, default="pending_review")
 
 
 class RescueMission(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -252,3 +295,71 @@ class LocationUpdate(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     recorded_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_utc_now
     )
+
+
+class RouteTravelEstimate(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "route_travel_estimates"
+    __table_args__ = (
+        UniqueConstraint("incident_id", "resource_id", name="uq_rte_incident_resource"),
+    )
+
+    incident_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("incidents.id", ondelete="CASCADE"), nullable=False
+    )
+    resource_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("resources.id", ondelete="CASCADE"), nullable=False
+    )
+    origin_lat: Mapped[float] = mapped_column(Float, nullable=False)
+    origin_lon: Mapped[float] = mapped_column(Float, nullable=False)
+    dest_lat: Mapped[float] = mapped_column(Float, nullable=False)
+    dest_lon: Mapped[float] = mapped_column(Float, nullable=False)
+    travel_source: Mapped[str] = mapped_column(Text, nullable=False)
+    provider_name: Mapped[str] = mapped_column(Text, nullable=False)
+    osrm_profile: Mapped[str] = mapped_column(Text, nullable=False, default="driving")
+    travel_distance_m: Mapped[float | None] = mapped_column(Float, nullable=True)
+    travel_duration_s: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    is_feasible: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    infeasibility_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    route_geometry: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    is_stale: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    estimated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utc_now
+    )
+
+
+class AllocationHumanReview(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "allocation_human_reviews"
+
+    allocation_plan_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("allocation_plans.id", ondelete="CASCADE"), nullable=False
+    )
+    incident_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("incidents.id", ondelete="SET NULL"), nullable=True
+    )
+    reviewer_profile_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("profiles.id", ondelete="RESTRICT"), nullable=False
+    )
+    reviewer_department_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("departments.id", ondelete="SET NULL"), nullable=True
+    )
+    decision: Mapped[str] = mapped_column(Text, nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    creates_rescue_mission: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    reviewed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utc_now
+    )
+
+
+class SimulationScenario(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "simulation_scenarios"
+
+    scenario_code: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by_profile_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("profiles.id", ondelete="SET NULL"), nullable=True
+    )
+    scenario_payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    last_run_result: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+

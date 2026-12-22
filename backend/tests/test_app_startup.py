@@ -20,6 +20,9 @@ def test_create_application_initializes_openapi_and_routes(test_settings: Settin
     assert "/health" in paths
     assert "/api/v1/health/database" in paths
     assert "/api/v1/departments" in paths
+    assert "/api/v1/auth/me" in paths
+    assert "/api/v1/auth/guest-session" in paths
+    assert "/api/v1/storage/objects" in paths
 
 
 def test_request_id_generated_and_propagated(client: TestClient) -> None:

@@ -17,9 +17,9 @@ router = APIRouter(prefix="/departments", tags=["Departments"])
     response_model=DepartmentListResponse,
     summary="List Visakhapatnam emergency response departments",
     description=(
-        "Returns the eight Visakhapatnam emergency departments with optional category filtering "
-        "and pagination. Uses the backend reference catalog until Supabase database connectivity "
-        "is enabled in Subphase 1.2."
+        "Returns active Visakhapatnam emergency departments configured in the database "
+        "(or the backend reference catalog until PostgreSQL connectivity is enabled in Subphase 1.2), "
+        "with optional category filtering and pagination."
     ),
     responses={
         200: {"model": DepartmentListResponse},

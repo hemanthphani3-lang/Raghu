@@ -54,9 +54,11 @@ class DepartmentCategory(StrEnum):
     LAW_ENFORCEMENT = "law_enforcement"
     FIRE_RESCUE = "fire_rescue"
     MEDICAL_HEALTH = "medical_health"
+    TRANSPORT = "transport"
+    POWER_UTILITY = "power_utility"
+    # Legacy enum values preserved for historical record compatibility
     MUNICIPAL = "municipal"
     DISASTER_FORCE = "disaster_force"
-    POWER_UTILITY = "power_utility"
     CIVIL_ADMINISTRATION = "civil_administration"
     COASTAL_INDUSTRIAL = "coastal_industrial"
 
@@ -80,6 +82,12 @@ class DutyStatus(StrEnum):
 
 class ReportIngestionStatus(StrEnum):
     RECEIVED = "received"
+    PROCESSING = "processing"
+    CLASSIFIED = "classified"
+    ASSOCIATED_WITH_INCIDENT = "associated_with_incident"
+    ROUTED = "routed"
+    MANUAL_REVIEW_REQUIRED = "manual_review_required"
+    PROCESSING_FAILED_RECOVERABLE = "processing_failed_recoverable"
     QUEUED_FOR_CLASSIFICATION = "queued_for_classification"
     CLUSTERED = "clustered"
     REJECTED = "rejected"
@@ -90,6 +98,8 @@ class HazardType(StrEnum):
     FLOOD = "flood"
     CYCLONE = "cyclone"
     FIRE = "fire"
+    LABORATORY_INDUSTRIAL_FIRE = "laboratory_industrial_fire"
+    EXPLOSION = "explosion"
     CHEMICAL_HAZMAT = "chemical_hazmat"
     STRUCTURAL_COLLAPSE = "structural_collapse"
     MEDICAL_EMERGENCY = "medical_emergency"
@@ -97,6 +107,8 @@ class HazardType(StrEnum):
     LANDSLIDE = "landslide"
     MARINE_COASTAL = "marine_coastal"
     TRAFFIC_ACCIDENT = "traffic_accident"
+    PUBLIC_SAFETY = "public_safety"
+    TRANSPORT_EMERGENCY = "transport_emergency"
     OTHER = "other"
 
 
@@ -289,6 +301,21 @@ class DeliveryChannel(StrEnum):
     SMS = "sms"
     EMAIL = "email"
     REALTIME = "realtime"
+
+
+class ClassificationReviewStatus(StrEnum):
+    AUTO_ACCEPTED = "auto_accepted"
+    UNCERTAIN_NEEDS_REVIEW = "uncertain_needs_review"
+    HUMAN_VERIFIED = "human_verified"
+    HUMAN_OVERRIDDEN = "human_overridden"
+
+
+class AlertScope(StrEnum):
+    TARGETED = "targeted"
+    BROADCAST = "broadcast"
+    CLAIM_NOTIFICATION = "claim_notification"
+    RESOURCE_REQUEST = "resource_request"
+    SYSTEM = "system"
 
 
 # ----------------------------------------------------------------------------

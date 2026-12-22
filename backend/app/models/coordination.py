@@ -13,6 +13,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base
 from app.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin, _utc_now
 from app.schemas.common import (
+    AlertScope,
     ChannelMemberRole,
     ChannelType,
     DeliveryChannel,
@@ -110,6 +111,11 @@ class Notification(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     recipient_department_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("departments.id", ondelete="CASCADE"), nullable=True
     )
+    alert_scope: Mapped[AlertScope] = mapped_column(
+        SAEnum(AlertScope, name="alert_scope", values_callable=_enum_values),
+        nullable=False,
+        default=AlertScope.TARGETED,
+    )
     notification_type: Mapped[str] = mapped_column(Text, nullable=False)
     severity: Mapped[NotificationSeverity] = mapped_column(
         SAEnum(NotificationSeverity, name="notification_severity", values_callable=_enum_values),
@@ -120,10 +126,27 @@ class Notification(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     body: Mapped[str] = mapped_column(Text, nullable=False)
     entity_type: Mapped[str | None] = mapped_column(Text, nullable=True)
     entity_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    notification_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    routing_rule_code: Mapped[str | None] = mapped_column(Text, nullable=True)
+    triggered_by_department_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("departments.id", ondelete="SET NULL"), nullable=True
+    )
+    deduplication_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    auto_deploy_triggered: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     delivery_channel: Mapped[DeliveryChannel] = mapped_column(
         SAEnum(DeliveryChannel, name="delivery_channel", values_callable=_enum_values),
         nullable=False,
         default=DeliveryChannel.IN_APP,
+    )
+    incident_category: Mapped[str | None] = mapped_column(Text, nullable=True)
+    incident_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    location_metadata: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    acknowledged_by_profile_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("profiles.id", ondelete="SET NULL"), nullable=True
+    )
+    push_delivery_status: Mapped[str] = mapped_column(
+        Text, nullable=False, default="in_app_realtime_only"
     )
     is_read: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

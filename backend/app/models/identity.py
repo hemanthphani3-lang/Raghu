@@ -66,6 +66,7 @@ class Profile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     avatar_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     preferred_language: Mapped[str] = mapped_column(String(16), nullable=False, default="en")
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    is_simulated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
 
 class RescueTeam(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -86,6 +87,7 @@ class RescueTeam(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     current_location: Mapped[str | None] = mapped_column(Geography("Point", 4326), nullable=True)
     capacity: Mapped[int] = mapped_column(Integer, nullable=False, default=6)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    is_simulated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
 
 class RescuePersonnel(UUIDPrimaryKeyMixin, TimestampMixin, Base):

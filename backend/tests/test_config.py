@@ -9,13 +9,32 @@ from app.core.config import Settings
 
 
 def test_default_settings_leave_database_and_supabase_unconfigured(monkeypatch) -> None:
-    for var in ("DATABASE_URL", "SUPABASE_URL", "SUPABASE_ANON_KEY", "SUPABASE_SERVICE_ROLE_KEY"):
+    for var in (
+        "APP_ENV",
+        "ENVIRONMENT",
+        "DATABASE_URL",
+        "SUPABASE_URL",
+        "SUPABASE_ANON_KEY",
+        "SUPABASE_PUBLISHABLE_KEY",
+        "SUPABASE_SECRET_KEY",
+        "SUPABASE_SERVICE_ROLE_KEY",
+        "SUPABASE_JWT_SECRET",
+    ):
         monkeypatch.delenv(var, raising=False)
 
     settings = Settings(_env_file=None)
     assert settings.is_database_configured is False
     assert settings.is_supabase_configured is False
     assert settings.api_v1_prefix == "/api/v1"
+
+
+def test_app_env_and_secret_key_aliases_work_cleanly(monkeypatch) -> None:
+    monkeypatch.setenv("APP_ENV", "staging")
+    monkeypatch.setenv("SUPABASE_SECRET_KEY", "sb_secret_mask_check_value")
+    settings = Settings(_env_file=None)
+    assert settings.environment == "staging"
+    assert settings.effective_supabase_secret_key == "sb_secret_mask_check_value"
+    assert "sb_secret_mask_check_value" not in repr(settings)
 
 
 def test_cors_origins_parses_comma_separated_and_json_formats() -> None:
@@ -79,8 +98,10 @@ def test_secret_fields_are_masked_in_repr() -> None:
         database_url="postgresql+psycopg://user:topsecret@localhost:5432/pravah",
         supabase_anon_key="anon-secret-token",
         supabase_publishable_key="sb_publishable_masked_check",
+        supabase_secret_key="sb_secret_masked_check",
     )
     rendered = repr(settings)
     assert "topsecret" not in rendered
     assert "anon-secret-token" not in rendered
     assert "sb_publishable_masked_check" not in rendered
+    assert "sb_secret_masked_check" not in rendered

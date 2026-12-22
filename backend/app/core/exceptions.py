@@ -95,6 +95,18 @@ class ServiceUnavailableError(AppException):
         )
 
 
+class RateLimitExceededError(AppException):
+    def __init__(
+        self,
+        message: str = "Report submission rate limit exceeded; retry briefly without discarding locally saved report.",
+    ) -> None:
+        super().__init__(
+            message,
+            code="RATE_LIMIT_EXCEEDED",
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        )
+
+
 def _build_error_response(
     *,
     status_code: int,
