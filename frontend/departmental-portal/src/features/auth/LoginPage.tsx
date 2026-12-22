@@ -1,6 +1,6 @@
 import { useRef, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, CheckCircle2, KeyRound, Lock, RefreshCw, ServerCrash, Zap } from "lucide-react";
+import { AlertTriangle, CheckCircle2, KeyRound, Loader2, Lock, RefreshCw, ServerCrash, Zap } from "lucide-react";
 import { BrandLogo } from "@/components/BrandLogo";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -43,14 +43,16 @@ export function LoginPage() {
   const healthQuery = useQuery({
     queryKey: ["root-health"],
     queryFn: () => api.getRootHealth(),
-    retry: 1,
-    refetchInterval: 30000,
+    retry: 4,
+    retryDelay: 3000,
+    refetchInterval: (query) => (query.state.status === "success" ? 30000 : 5000),
   });
 
   const departmentsQuery = useQuery({
     queryKey: ["public-active-departments"],
     queryFn: () => api.listActiveDepartments(),
-    retry: 1,
+    retry: 3,
+    retryDelay: 3000,
   });
 
   const authenticate = async (targetEmail: string, targetPassword: string) => {
@@ -76,7 +78,7 @@ export function LoginPage() {
     if (!env.isConfigured || submitting) return;
     setEmail(dept.email);
     setFormError(null);
-    const effectivePassword = password || env.demoQuickAccessPassword;
+    const effectivePassword = env.demoQuickAccessPassword || password;
     if (!effectivePassword) {
       setQuickAccessHint(
         `Selected ${dept.label} (${dept.email}). Enter your password below to sign in, or configure VITE_DEMO_QUICK_ACCESS_PASSWORD for 1-click access.`,
@@ -88,18 +90,33 @@ export function LoginPage() {
     await authenticate(dept.email, effectivePassword);
   };
 
-  const isOneClickReady = Boolean(password || env.demoQuickAccessPassword);
+  const isOneClickReady = Boolean(env.demoQuickAccessPassword || password);
+  const isApiOnline = healthQuery.isSuccess || departmentsQuery.isSuccess;
+  const isCheckingApi =
+    !isApiOnline &&
+    (healthQuery.isPending ||
+      healthQuery.isFetching ||
+      departmentsQuery.isPending ||
+      departmentsQuery.isFetching);
 
   return (
     <div className="flex min-h-screen flex-col justify-between bg-slate-100 px-4 py-8">
       <div className="mx-auto w-full max-w-lg space-y-6">
         <div className="flex items-center justify-between">
           <BrandLogo subtitle="Visakhapatnam Departmental Command" />
-          <Badge variant={healthQuery.isSuccess ? "success" : "critical"} className="gap-1">
-            {healthQuery.isSuccess ? (
+          <Badge
+            variant={isApiOnline ? "success" : isCheckingApi ? "moderate" : "critical"}
+            className="gap-1"
+          >
+            {isApiOnline ? (
               <>
                 <CheckCircle2 className="h-3 w-3" />
                 API Online
+              </>
+            ) : isCheckingApi ? (
+              <>
+                <Loader2 className="h-3 w-3 animate-spin" />
+                Waking API...
               </>
             ) : (
               <>
@@ -231,7 +248,7 @@ export function LoginPage() {
                   ref={passwordInputRef}
                   id="password"
                   type="password"
-                  autoComplete="current-password"
+                  autoComplete="new-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   required

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuthContextResponse } from "@shared/contracts/pravah-contracts";
@@ -483,6 +483,8 @@ describe("PRAVAH Developer Monitoring Portal", () => {
       </QueryClientProvider>,
     );
 
+    expect(await screen.findByText(/API Ready/i)).toBeInTheDocument();
+
     const quickBtn = screen.getByRole("button", { name: "Quick Access Developer Analyst" });
     fireEvent.click(quickBtn);
     expect(screen.getByLabelText(/Developer Email/i)).toHaveValue("dev@pravah.local");
@@ -490,6 +492,15 @@ describe("PRAVAH Developer Monitoring Portal", () => {
 
     fireEvent.change(screen.getByLabelText(/Password/i), { target: { value: "demo-secret" } });
     fireEvent.click(quickBtn);
-    expect(mockSignInWithPassword).toHaveBeenCalledWith("dev@pravah.local", "demo-secret");
+    await waitFor(() => {
+      expect(mockSignInWithPassword).toHaveBeenCalledWith("dev@pravah.local", "demo-secret");
+    });
+
+    vi.stubEnv("VITE_DEMO_QUICK_ACCESS_PASSWORD", "env-quick-secret");
+    fireEvent.change(screen.getByLabelText(/Password/i), { target: { value: "stale-autofill" } });
+    fireEvent.click(quickBtn);
+    await waitFor(() => {
+      expect(mockSignInWithPassword).toHaveBeenCalledWith("dev@pravah.local", "env-quick-secret");
+    });
   });
 });

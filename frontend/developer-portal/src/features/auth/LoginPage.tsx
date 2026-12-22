@@ -1,6 +1,6 @@
 import { useRef, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Activity, AlertTriangle, KeyRound, Lock, RefreshCw, ServerCrash, Terminal, Zap } from "lucide-react";
+import { Activity, AlertTriangle, KeyRound, Loader2, Lock, RefreshCw, ServerCrash, Terminal, Zap } from "lucide-react";
 import { BrandLogo } from "@/components/BrandLogo";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -34,7 +34,9 @@ export function LoginPage() {
   const rootHealth = useQuery({
     queryKey: ["dev-root-health"],
     queryFn: () => api.getRootHealth(),
-    retry: 1,
+    retry: 4,
+    retryDelay: 3000,
+    refetchInterval: (query) => (query.state.status === "success" ? 30000 : 5000),
   });
 
   const authenticate = async (targetEmail: string, targetPassword: string) => {
@@ -60,7 +62,7 @@ export function LoginPage() {
     if (!env.isConfigured || submitting) return;
     setEmail(QUICK_ACCESS_DEVELOPER.email);
     setFormError(null);
-    const effectivePassword = password || env.demoQuickAccessPassword;
+    const effectivePassword = env.demoQuickAccessPassword || password;
     if (!effectivePassword) {
       setQuickAccessHint(
         `Selected ${QUICK_ACCESS_DEVELOPER.label} (${QUICK_ACCESS_DEVELOPER.email}). Enter your password below to sign in, or configure VITE_DEMO_QUICK_ACCESS_PASSWORD for 1-click access.`,
@@ -72,19 +74,29 @@ export function LoginPage() {
     await authenticate(QUICK_ACCESS_DEVELOPER.email, effectivePassword);
   };
 
-  const isOneClickReady = Boolean(password || env.demoQuickAccessPassword);
+  const isOneClickReady = Boolean(env.demoQuickAccessPassword || password);
   const isSelected = email.trim().toLowerCase() === QUICK_ACCESS_DEVELOPER.email;
+  const isApiOnline = rootHealth.isSuccess;
+  const isCheckingApi = !isApiOnline && (rootHealth.isPending || rootHealth.isFetching);
 
   return (
     <div className="flex min-h-screen flex-col justify-between bg-slate-100 px-4 py-10">
       <div className="mx-auto w-full max-w-lg space-y-6">
         <div className="flex items-center justify-between">
           <BrandLogo subtitle="System Observability & Diagnostics" />
-          <Badge variant={rootHealth.isSuccess ? "success" : "critical"} className="gap-1">
-            {rootHealth.isSuccess ? (
+          <Badge
+            variant={isApiOnline ? "success" : isCheckingApi ? "moderate" : "critical"}
+            className="gap-1"
+          >
+            {isApiOnline ? (
               <>
                 <Activity className="h-3 w-3" />
                 API Ready
+              </>
+            ) : isCheckingApi ? (
+              <>
+                <Loader2 className="h-3 w-3 animate-spin" />
+                Waking API...
               </>
             ) : (
               <>
@@ -199,7 +211,7 @@ export function LoginPage() {
                   ref={passwordInputRef}
                   id="dev-password"
                   type="password"
-                  autoComplete="current-password"
+                  autoComplete="new-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   required

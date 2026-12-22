@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuthContextResponse } from "@shared/contracts/pravah-contracts";
@@ -656,6 +656,8 @@ describe("PRAVAH Unified Departmental Portal", () => {
       </QueryClientProvider>,
     );
 
+    expect(await screen.findByText(/API Online/i)).toBeInTheDocument();
+
     const expectedQuickButtons: Array<[string, string]> = [
       ["Quick Access Police", "police@pravah.local"],
       ["Quick Access Fire & Emergency", "fire@pravah.local"],
@@ -674,6 +676,15 @@ describe("PRAVAH Unified Departmental Portal", () => {
 
     fireEvent.change(screen.getByLabelText(/Password/i), { target: { value: "demo-secret" } });
     fireEvent.click(screen.getByRole("button", { name: "Quick Access APEPDCL" }));
-    expect(mockSignInWithPassword).toHaveBeenCalledWith("apepdcl@pravah.local", "demo-secret");
+    await waitFor(() => {
+      expect(mockSignInWithPassword).toHaveBeenCalledWith("apepdcl@pravah.local", "demo-secret");
+    });
+
+    vi.stubEnv("VITE_DEMO_QUICK_ACCESS_PASSWORD", "env-quick-secret");
+    fireEvent.change(screen.getByLabelText(/Password/i), { target: { value: "stale-autofill" } });
+    fireEvent.click(screen.getByRole("button", { name: "Quick Access Police" }));
+    await waitFor(() => {
+      expect(mockSignInWithPassword).toHaveBeenCalledWith("police@pravah.local", "env-quick-secret");
+    });
   });
 });
