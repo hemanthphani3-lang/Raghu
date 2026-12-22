@@ -15,7 +15,7 @@ export function createDeveloperApiClient(hooks: ApiClientHooks): AxiosInstance {
   const env = getDeveloperEnv();
   const client = axios.create({
     baseURL: env.apiBaseUrl,
-    timeout: 15000,
+    timeout: 45000,
     headers: { "Content-Type": "application/json" },
   });
 

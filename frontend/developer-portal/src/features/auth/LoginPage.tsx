@@ -1,6 +1,6 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Activity, AlertTriangle, Lock, ServerCrash } from "lucide-react";
+import { Activity, AlertTriangle, KeyRound, Lock, RefreshCw, ServerCrash, Terminal, Zap } from "lucide-react";
 import { BrandLogo } from "@/components/BrandLogo";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -10,15 +10,25 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { getDeveloperEnv } from "@/config/env";
 import { useDevAuth } from "@/features/auth/AuthContext";
+import { cn } from "@/lib/utils";
+
+const QUICK_ACCESS_DEVELOPER = {
+  label: "Developer Analyst",
+  email: "dev@pravah.local",
+  subtitle: "developer_analyst · Telemetry & Simulation Console",
+};
 
 export function LoginPage() {
-  const { api, signInWithPassword, status, errorMessage } = useDevAuth();
+  const { api, signInWithPassword, refreshProfile, status, errorMessage } = useDevAuth();
   const env = getDeveloperEnv();
+  const passwordInputRef = useRef<HTMLInputElement | null>(null);
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [quickLoading, setQuickLoading] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [quickAccessHint, setQuickAccessHint] = useState<string | null>(null);
 
   // Only call public /health pre-login (database health requires verified developer auth)
   const rootHealth = useQuery({
@@ -27,22 +37,47 @@ export function LoginPage() {
     retry: 1,
   });
 
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
+  const authenticate = async (targetEmail: string, targetPassword: string) => {
     setFormError(null);
+    setQuickAccessHint(null);
     setSubmitting(true);
     try {
-      await signInWithPassword(email.trim(), password);
+      await signInWithPassword(targetEmail.trim(), targetPassword);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : "Authentication failed.");
     } finally {
       setSubmitting(false);
+      setQuickLoading(false);
     }
   };
 
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    await authenticate(email, password);
+  };
+
+  const handleQuickAccess = async () => {
+    if (!env.isConfigured || submitting) return;
+    setEmail(QUICK_ACCESS_DEVELOPER.email);
+    setFormError(null);
+    const effectivePassword = password || env.demoQuickAccessPassword;
+    if (!effectivePassword) {
+      setQuickAccessHint(
+        `Selected ${QUICK_ACCESS_DEVELOPER.label} (${QUICK_ACCESS_DEVELOPER.email}). Enter your password below to sign in, or configure VITE_DEMO_QUICK_ACCESS_PASSWORD for 1-click access.`,
+      );
+      passwordInputRef.current?.focus();
+      return;
+    }
+    setQuickLoading(true);
+    await authenticate(QUICK_ACCESS_DEVELOPER.email, effectivePassword);
+  };
+
+  const isOneClickReady = Boolean(password || env.demoQuickAccessPassword);
+  const isSelected = email.trim().toLowerCase() === QUICK_ACCESS_DEVELOPER.email;
+
   return (
     <div className="flex min-h-screen flex-col justify-between bg-slate-100 px-4 py-10">
-      <div className="mx-auto w-full max-w-md space-y-6">
+      <div className="mx-auto w-full max-w-lg space-y-6">
         <div className="flex items-center justify-between">
           <BrandLogo subtitle="System Observability & Diagnostics" />
           <Badge variant={rootHealth.isSuccess ? "success" : "critical"} className="gap-1">
@@ -82,11 +117,67 @@ export function LoginPage() {
             )}
 
             {(formError || (errorMessage && status !== "unauthenticated")) && (
-              <Alert variant="destructive" className="mb-4 flex items-start gap-2">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>{formError || errorMessage}</span>
+              <Alert variant="destructive" className="mb-4 flex items-start justify-between gap-3">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{formError || errorMessage}</span>
+                </div>
+                {status === "error" && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="shrink-0 bg-white text-slate-900"
+                    onClick={() => void refreshProfile()}
+                  >
+                    <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+                    Retry
+                  </Button>
+                )}
               </Alert>
             )}
+
+            <div className="mb-5 rounded-lg border border-slate-200 bg-slate-50/80 p-3.5">
+              <div className="mb-2.5 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <Zap className="h-3.5 w-3.5 text-blue-600" />
+                  <span className="text-xs font-semibold uppercase tracking-wider text-slate-700">
+                    Quick Access &mdash; Developer Console
+                  </span>
+                </div>
+                <Badge variant={isOneClickReady ? "success" : "neutral"} className="text-[10px]">
+                  {isOneClickReady ? "1-Click Ready" : "Select & Enter Password"}
+                </Badge>
+              </div>
+              <button
+                type="button"
+                disabled={submitting || !env.isConfigured}
+                onClick={() => void handleQuickAccess()}
+                aria-label="Quick Access Developer Analyst"
+                className={cn(
+                  "flex w-full items-center gap-3 rounded-md border bg-white px-3 py-2.5 text-left transition hover:border-blue-400 hover:bg-blue-50/40 disabled:cursor-not-allowed disabled:opacity-60",
+                  isSelected ? "border-blue-600 ring-1 ring-blue-600" : "border-slate-200",
+                )}
+              >
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-blue-200 bg-blue-50 text-blue-700">
+                  <Terminal className="h-4 w-4" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-xs font-semibold text-slate-900">
+                    {quickLoading ? "Signing into Developer Console..." : QUICK_ACCESS_DEVELOPER.label}
+                  </span>
+                  <span className="block truncate text-[11px] text-slate-500">
+                    {QUICK_ACCESS_DEVELOPER.email} &middot; {QUICK_ACCESS_DEVELOPER.subtitle}
+                  </span>
+                </span>
+              </button>
+              {quickAccessHint && (
+                <p className="mt-2.5 flex items-center gap-1.5 text-xs text-blue-700">
+                  <KeyRound className="h-3.5 w-3.5 shrink-0" />
+                  <span>{quickAccessHint}</span>
+                </p>
+              )}
+            </div>
 
             <form onSubmit={handleSubmit} className="space-y-4">
               <div className="space-y-1.5">
@@ -95,7 +186,7 @@ export function LoginPage() {
                   id="dev-email"
                   type="email"
                   autoComplete="email"
-                  placeholder="analyst@pravah.visakhapatnam.example"
+                  placeholder="dev@pravah.local"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   required
@@ -105,6 +196,7 @@ export function LoginPage() {
               <div className="space-y-1.5">
                 <Label htmlFor="dev-password">Password</Label>
                 <Input
+                  ref={passwordInputRef}
                   id="dev-password"
                   type="password"
                   autoComplete="current-password"

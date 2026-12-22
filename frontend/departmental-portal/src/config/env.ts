@@ -3,6 +3,7 @@ export interface PortalEnvConfig {
   supabaseUrl: string;
   supabasePublishableKey: string;
   appEnv: string;
+  demoQuickAccessPassword: string;
   isConfigured: boolean;
 }
 
@@ -15,12 +16,14 @@ export function getPortalEnv(): PortalEnvConfig {
     ""
   ).trim();
   const appEnv = (import.meta.env.VITE_APP_ENV || import.meta.env.MODE || "development").trim();
+  const demoQuickAccessPassword = (import.meta.env.VITE_DEMO_QUICK_ACCESS_PASSWORD || "").trim();
 
   return {
     apiBaseUrl,
     supabaseUrl,
     supabasePublishableKey,
     appEnv,
+    demoQuickAccessPassword,
     isConfigured: Boolean(supabaseUrl && supabasePublishableKey),
   };
 }

@@ -13,11 +13,13 @@ import { DEPARTMENTAL_NAV_ITEMS } from "@/config/navigation";
 import { OverviewSection } from "@/features/sections/OverviewSection";
 
 const mockLogout = vi.fn(async () => {});
+const mockSignInWithPassword = vi.fn(async () => {});
+let mockStatus = "authorized";
 let mockAuthContext: AuthContextResponse | null = null;
 
 vi.mock("@/features/auth/AuthContext", () => ({
   useAuth: () => ({
-    status: "authorized",
+    status: mockStatus,
     session: null,
     accessToken: "mock-jwt-token",
     authContext: mockAuthContext,
@@ -442,7 +444,7 @@ vi.mock("@/features/auth/AuthContext", () => ({
         reviewed_at: "2026-12-23T00:18:00Z",
       }),
     },
-    signInWithPassword: vi.fn(),
+    signInWithPassword: mockSignInWithPassword,
     refreshProfile: vi.fn(),
     logout: mockLogout,
   }),
@@ -511,7 +513,10 @@ function renderWorkspace(initialEntry: string) {
 
 describe("PRAVAH Unified Departmental Portal", () => {
   beforeEach(() => {
+    vi.unstubAllEnvs();
     mockLogout.mockClear();
+    mockSignInWithPassword.mockClear();
+    mockStatus = "authorized";
     mockAuthContext = makeDepartmentAuth(
       "police",
       "Police Department",
@@ -634,5 +639,41 @@ describe("PRAVAH Unified Departmental Portal", () => {
     expect(await screen.findByText(/SIM-POL-PATROL-01/i)).toBeInTheDocument();
     expect(await screen.findAllByText(/traffic_perimeter/i)).not.toHaveLength(0);
     expect(screen.getByRole("button", { name: /Add Resource Record/i })).toBeInTheDocument();
+  });
+
+  it("renders LoginPage Quick Access for all 5 departments and triggers sign-in or email prefill", async () => {
+    vi.stubEnv("VITE_SUPABASE_URL", "https://example.supabase.co");
+    vi.stubEnv("VITE_SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test");
+    vi.stubEnv("VITE_DEMO_QUICK_ACCESS_PASSWORD", "");
+    mockStatus = "unauthenticated";
+    mockAuthContext = null;
+
+    const { LoginPage } = await import("@/features/auth/LoginPage");
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <LoginPage />
+      </QueryClientProvider>,
+    );
+
+    const expectedQuickButtons: Array<[string, string]> = [
+      ["Quick Access Police", "police@pravah.local"],
+      ["Quick Access Fire & Emergency", "fire@pravah.local"],
+      ["Quick Access Medical & Health", "medical@pravah.local"],
+      ["Quick Access Transport", "transport@pravah.local"],
+      ["Quick Access APEPDCL", "apepdcl@pravah.local"],
+    ];
+
+    for (const [label] of expectedQuickButtons) {
+      expect(screen.getByRole("button", { name: label })).toBeInTheDocument();
+    }
+
+    fireEvent.click(screen.getByRole("button", { name: "Quick Access Fire & Emergency" }));
+    expect(screen.getByLabelText(/Official Email/i)).toHaveValue("fire@pravah.local");
+    expect(mockSignInWithPassword).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText(/Password/i), { target: { value: "demo-secret" } });
+    fireEvent.click(screen.getByRole("button", { name: "Quick Access APEPDCL" }));
+    expect(mockSignInWithPassword).toHaveBeenCalledWith("apepdcl@pravah.local", "demo-secret");
   });
 });

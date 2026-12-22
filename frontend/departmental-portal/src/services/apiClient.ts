@@ -16,7 +16,7 @@ export function createPravahApiClient(hooks: ApiClientHooks): AxiosInstance {
 
   const client = axios.create({
     baseURL: env.apiBaseUrl,
-    timeout: 15000,
+    timeout: 45000,
     headers: {
       "Content-Type": "application/json",
     },

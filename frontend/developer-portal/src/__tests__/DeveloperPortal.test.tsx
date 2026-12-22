@@ -9,11 +9,13 @@ import { DEVELOPER_NAV_ITEMS } from "@/config/navigation";
 import { SystemHealthSection } from "@/features/sections/SystemHealthSection";
 
 const mockLogout = vi.fn(async () => {});
+const mockSignInWithPassword = vi.fn(async () => {});
+let mockStatus = "authorized";
 let mockDevAuth: AuthContextResponse | null = null;
 
 vi.mock("@/features/auth/AuthContext", () => ({
   useDevAuth: () => ({
-    status: "authorized",
+    status: mockStatus,
     session: null,
     authContext: mockDevAuth,
     errorMessage: null,
@@ -314,7 +316,7 @@ vi.mock("@/features/auth/AuthContext", () => ({
         creates_rescue_mission: false,
       }),
     },
-    signInWithPassword: vi.fn(),
+    signInWithPassword: mockSignInWithPassword,
     refreshProfile: vi.fn(),
     logout: mockLogout,
   }),
@@ -356,7 +358,10 @@ function makeRoleAuth(code: string, scope: "developer" | "system" | "department"
 
 describe("PRAVAH Developer Monitoring Portal", () => {
   beforeEach(() => {
+    vi.unstubAllEnvs();
     mockLogout.mockClear();
+    mockSignInWithPassword.mockClear();
+    mockStatus = "authorized";
     mockDevAuth = makeRoleAuth("developer_analyst", "developer");
   });
 
@@ -461,5 +466,30 @@ describe("PRAVAH Developer Monitoring Portal", () => {
     fireEvent.click(runBtn);
     expect(await screen.findByText(/Operational State Modified: false · Rescue Missions Created: false/i)).toBeInTheDocument();
     expect(screen.getAllByText(/SIM-SANDBOX-FIRE-99/i).length).toBeGreaterThan(0);
+  });
+
+  it("renders Developer LoginPage Quick Access for dev@pravah.local and triggers sign-in when password is available", async () => {
+    vi.stubEnv("VITE_SUPABASE_URL", "https://example.supabase.co");
+    vi.stubEnv("VITE_SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test");
+    vi.stubEnv("VITE_DEMO_QUICK_ACCESS_PASSWORD", "");
+    mockStatus = "unauthenticated";
+    mockDevAuth = null;
+
+    const { LoginPage } = await import("@/features/auth/LoginPage");
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <LoginPage />
+      </QueryClientProvider>,
+    );
+
+    const quickBtn = screen.getByRole("button", { name: "Quick Access Developer Analyst" });
+    fireEvent.click(quickBtn);
+    expect(screen.getByLabelText(/Developer Email/i)).toHaveValue("dev@pravah.local");
+    expect(mockSignInWithPassword).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText(/Password/i), { target: { value: "demo-secret" } });
+    fireEvent.click(quickBtn);
+    expect(mockSignInWithPassword).toHaveBeenCalledWith("dev@pravah.local", "demo-secret");
   });
 });
