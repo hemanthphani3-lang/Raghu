@@ -36,8 +36,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const tokenRef = useRef<string | null>(null);
   tokenRef.current = session?.access_token ?? null;
+  const preservingErrorRef = useRef(false);
 
   const handleUnauthorized = useCallback(() => {
+    preservingErrorRef.current = true;
     tokenRef.current = null;
     setSession(null);
     setAuthContext(null);
@@ -60,11 +62,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!nextSession?.access_token) {
         tokenRef.current = null;
         setAuthContext(null);
-        setStatus("unauthenticated");
-        setErrorMessage(null);
+        if (preservingErrorRef.current) {
+          preservingErrorRef.current = false;
+          setStatus("session_expired");
+        } else {
+          setStatus("unauthenticated");
+          setErrorMessage(null);
+        }
         return;
       }
 
+      preservingErrorRef.current = false;
       tokenRef.current = nextSession.access_token;
       setStatus("loading_profile");
       setErrorMessage(null);
@@ -136,6 +144,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [resolveProfile, session]);
 
   const logout = useCallback(async () => {
+    preservingErrorRef.current = false;
     tokenRef.current = null;
     setSession(null);
     setAuthContext(null);

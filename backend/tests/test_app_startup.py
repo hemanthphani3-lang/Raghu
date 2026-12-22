@@ -36,7 +36,10 @@ def test_request_id_generated_and_propagated(client: TestClient) -> None:
     assert resp_echo.headers.get("X-Request-ID") == custom_id
 
 
-def test_cors_allows_configured_origin_and_blocks_unknown_origin(client: TestClient) -> None:
+def test_cors_allows_configured_origin_and_blocks_unknown_origin(
+    client: TestClient,
+    test_settings: Settings,
+) -> None:
     allowed = client.options(
         "/api/v1/departments",
         headers={
@@ -55,3 +58,20 @@ def test_cors_allows_configured_origin_and_blocks_unknown_origin(client: TestCli
         },
     )
     assert "access-control-allow-origin" not in disallowed.headers
+
+    vercel_settings = test_settings.model_copy(
+        update={"cors_allow_origin_regex": r"^https://.*\.vercel\.app$"}
+    )
+    vercel_client = TestClient(create_application(settings_override=vercel_settings))
+    vercel_ok = vercel_client.options(
+        "/api/v1/departments",
+        headers={
+            "Origin": "https://pravah-departmental.vercel.app",
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+    assert vercel_ok.status_code == 200
+    assert (
+        vercel_ok.headers.get("access-control-allow-origin")
+        == "https://pravah-departmental.vercel.app"
+    )
