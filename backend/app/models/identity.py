@@ -12,7 +12,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base
 from app.db.types import Geography
 from app.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin
-from app.schemas.common import DepartmentCategory, DutyStatus, RoleScope, TeamStatus
+from app.schemas.common import DepartmentCategory, DutyStatus, HazardType, RoleScope, TeamStatus
 
 
 def _enum_values(enum_cls: Any) -> list[str]:
@@ -49,6 +49,12 @@ class Department(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     headquarters_location: Mapped[str | None] = mapped_column(Geography("Point", 4326), nullable=True)
     jurisdiction_area: Mapped[str | None] = mapped_column(Geography("MultiPolygon", 4326), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    assigned_hazard_categories: Mapped[list[HazardType]] = mapped_column(
+        ARRAY(SAEnum(HazardType, name="hazard_type", values_callable=_enum_values)),
+        nullable=False,
+        default=list,
+    )
+    is_emergency_response_eligible: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
 
 class Profile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -86,6 +92,10 @@ class RescueTeam(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     base_location: Mapped[str | None] = mapped_column(Geography("Point", 4326), nullable=True)
     current_location: Mapped[str | None] = mapped_column(Geography("Point", 4326), nullable=True)
     capacity: Mapped[int] = mapped_column(Integer, nullable=False, default=6)
+    leader_profile_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("profiles.id", ondelete="SET NULL"), nullable=True
+    )
+    capabilities: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, default=list)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     is_simulated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
@@ -114,3 +124,4 @@ class RescuePersonnel(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         default=DutyStatus.STANDBY,
     )
     is_team_lead: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)

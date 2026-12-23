@@ -58,6 +58,7 @@ def load_principal_from_db(
             Role,
             Department,
             RescueTeam,
+            RescuePersonnel,
         )
         .join(Role, Profile.role_id == Role.id)
         .outerjoin(Department, Profile.department_id == Department.id)
@@ -73,6 +74,7 @@ def load_principal_from_db(
     role: Role = row[1]
     department: Department | None = row[2]
     rescue_team: RescueTeam | None = row[3]
+    rescue_personnel: RescuePersonnel | None = row[4]
 
     if not profile.is_active:
         raise ForbiddenError("User account is inactive or suspended.")
@@ -88,6 +90,8 @@ def load_principal_from_db(
             status=rescue_team.status,
         )
         if rescue_team is not None
+        and rescue_team.is_active
+        and (rescue_personnel is None or getattr(rescue_personnel, "is_active", True))
         else None
     )
 

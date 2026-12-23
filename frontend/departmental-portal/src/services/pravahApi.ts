@@ -10,6 +10,9 @@ import type {
   DepartmentalMapLayersResponse,
   DepartmentListResponse,
   DepartmentMapContextResponse,
+  EmployeeCreateRequest,
+  EmployeeRecordResponse,
+  EmployeeUpdateRequest,
   EnrichedMessageResponse,
   ExternalAgencyType,
   IncidentClaimResponse,
@@ -32,6 +35,9 @@ import type {
   PlanDeploymentAuthorizeResponse,
   PriorityLevel,
   ProfileUpdateRequest,
+  RescueTeamCreateRequest,
+  RescueTeamManagementResponse,
+  RescueTeamUpdateRequest,
   ResourceAvailabilityHistoryItem,
   ResourceInventoryItemResponse,
   ResourceStatus,
@@ -524,6 +530,56 @@ export class DepartmentalPortalApi {
   ): Promise<Phase4ExternalRequestResponse> {
     const { data } = await this.http.post<Phase4ExternalRequestResponse>(
       `/api/v1/coordination/external-requests/${requestId}/confirm`,
+      payload,
+    );
+    return data;
+  }
+
+  async listEmployees(): Promise<EmployeeRecordResponse[]> {
+    const { data } = await this.http.get<EmployeeRecordResponse[]>("/api/v1/departments/employees");
+    return data;
+  }
+
+  async createEmployee(payload: EmployeeCreateRequest): Promise<EmployeeRecordResponse> {
+    const { data } = await this.http.post<EmployeeRecordResponse>(
+      "/api/v1/departments/employees",
+      payload,
+    );
+    return data;
+  }
+
+  async updateEmployee(
+    profileId: string,
+    payload: EmployeeUpdateRequest,
+  ): Promise<EmployeeRecordResponse> {
+    const { data } = await this.http.patch<EmployeeRecordResponse>(
+      `/api/v1/departments/employees/${profileId}`,
+      payload,
+    );
+    return data;
+  }
+
+  async listRescueTeams(): Promise<RescueTeamManagementResponse[]> {
+    const { data } = await this.http.get<RescueTeamManagementResponse[]>(
+      "/api/v1/departments/rescue-teams",
+    );
+    return data;
+  }
+
+  async createRescueTeam(payload: RescueTeamCreateRequest): Promise<RescueTeamManagementResponse> {
+    const { data } = await this.http.post<RescueTeamManagementResponse>(
+      "/api/v1/departments/rescue-teams",
+      payload,
+    );
+    return data;
+  }
+
+  async updateRescueTeam(
+    teamId: string,
+    payload: RescueTeamUpdateRequest,
+  ): Promise<RescueTeamManagementResponse> {
+    const { data } = await this.http.patch<RescueTeamManagementResponse>(
+      `/api/v1/departments/rescue-teams/${teamId}`,
       payload,
     );
     return data;

@@ -406,6 +406,7 @@ class Phase4OperationsService:
                         """
                         SELECT id, resource_code, name, owner_department_id,
                                status::text AS status, available_quantity, operational_eligible,
+                               rescue_team_id,
                                ST_Y(COALESCE(current_location, home_location)::geometry) AS res_lat,
                                ST_X(COALESCE(current_location, home_location)::geometry) AS res_lon
                         FROM public.resources
@@ -473,21 +474,43 @@ class Phase4OperationsService:
                     },
                 )
 
-                team_row = conn.execute(
-                    text(
-                        """
-                        SELECT rt.id, rt.team_code, rt.name,
-                               (SELECT rp.id FROM public.rescue_personnel rp
-                                WHERE rp.team_id = rt.id AND rp.is_active = TRUE
-                                ORDER BY rp.is_team_lead DESC LIMIT 1) AS lead_personnel_id
-                        FROM public.rescue_teams rt
-                        WHERE rt.department_id = :did AND rt.is_active = TRUE
-                        ORDER BY (rt.status = 'standby') DESC, rt.created_at ASC
-                        LIMIT 1
-                        """
-                    ),
-                    {"did": a["assigned_department_id"]},
-                ).mappings().first()
+                team_row = None
+                if res_row["rescue_team_id"] is not None:
+                    team_row = conn.execute(
+                        text(
+                            """
+                            SELECT rt.id, rt.team_code, rt.name,
+                                   (SELECT rp.id FROM public.rescue_personnel rp
+                                    WHERE rp.team_id = rt.id AND rp.is_active = TRUE
+                                    ORDER BY rp.is_team_lead DESC LIMIT 1) AS lead_personnel_id
+                            FROM public.rescue_teams rt
+                            WHERE rt.id = :tid AND rt.is_active = TRUE
+                            LIMIT 1
+                            """
+                        ),
+                        {"tid": res_row["rescue_team_id"]},
+                    ).mappings().first()
+                if team_row is None:
+                    team_row = conn.execute(
+                        text(
+                            """
+                            SELECT rt.id, rt.team_code, rt.name,
+                                   (SELECT rp.id FROM public.rescue_personnel rp
+                                    WHERE rp.team_id = rt.id AND rp.is_active = TRUE
+                                    ORDER BY rp.is_team_lead DESC LIMIT 1) AS lead_personnel_id
+                            FROM public.rescue_teams rt
+                            WHERE rt.department_id = :did AND rt.is_active = TRUE
+                            ORDER BY (rt.status = 'standby') DESC, rt.created_at ASC
+                            LIMIT 1
+                            """
+                        ),
+                        {"did": a["assigned_department_id"]},
+                    ).mappings().first()
+                if team_row is not None:
+                    conn.execute(
+                        text("UPDATE public.rescue_teams SET status = 'deployed', updated_at = :now_ts WHERE id = :tid"),
+                        {"tid": team_row["id"], "now_ts": now},
+                    )
 
                 inc_lat = float(a["inc_lat"] or 17.6868)
                 inc_lon = float(a["inc_lon"] or 83.2185)

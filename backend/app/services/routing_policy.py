@@ -119,7 +119,15 @@ class DepartmentalRoutingPolicyService:
             )
             triggered_rules.append(broadcast_rule)
 
-            for dept in sorted(dept_by_code.values(), key=lambda d: d.code):
+            broadcast_depts = [
+                d
+                for d in sorted(dept_by_code.values(), key=lambda d: d.code)
+                if getattr(d, "is_emergency_response_eligible", True)
+            ]
+            if not broadcast_depts:
+                broadcast_depts = sorted(dept_by_code.values(), key=lambda d: d.code)
+
+            for dept in broadcast_depts:
                 dedup_key = build_notification_dedup_key(
                     incident_id=request.incident_id,
                     department_id=dept.id,

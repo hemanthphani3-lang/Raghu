@@ -17,6 +17,10 @@ import {
   AllocationCentreSection,
   ResourceManagementSection,
 } from "@/features/sections/PhaseThreeSections";
+import {
+  EmployeeManagementSection,
+  RescueTeamManagementSection,
+} from "@/features/sections/DepartmentOrgSection";
 import { SettingsSection } from "@/features/sections/SettingsSection";
 
 function PortalRouter() {
@@ -67,6 +71,8 @@ function PortalRouter() {
         <Route path="geospatial" element={<GeospatialMonitoringSection />} />
         <Route path="resources" element={<ResourceManagementSection />} />
         <Route path="allocation" element={<AllocationCentreSection />} />
+        <Route path="employees" element={<EmployeeManagementSection />} />
+        <Route path="rescue-teams" element={<RescueTeamManagementSection />} />
         <Route path="teams" element={<RescueTeamTrackingSection />} />
         <Route path="communication" element={<CommunicationSection />} />
         <Route path="notifications" element={<NotificationsSection />} />

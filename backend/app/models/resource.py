@@ -35,6 +35,9 @@ class Resource(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     owner_department_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("departments.id", ondelete="RESTRICT"), nullable=False
     )
+    rescue_team_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("rescue_teams.id", ondelete="SET NULL"), unique=True, nullable=True
+    )
     resource_code: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
     name: Mapped[str] = mapped_column(Text, nullable=False)
     resource_type: Mapped[str] = mapped_column(Text, nullable=False)

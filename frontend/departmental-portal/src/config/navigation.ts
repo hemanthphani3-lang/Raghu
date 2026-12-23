@@ -9,6 +9,8 @@ import {
   MessageSquare,
   Settings,
   Siren,
+  Users,
+  UsersRound,
   type LucideIcon,
 } from "lucide-react";
 
@@ -25,6 +27,8 @@ export const DEPARTMENTAL_NAV_ITEMS: PortalNavItem[] = [
   { slug: "geospatial", label: "Geospatial Monitoring", icon: MapPin, statusTag: "Phase 4" },
   { slug: "resources", label: "Resource Management", icon: Boxes, statusTag: "Phase 3" },
   { slug: "allocation", label: "Allocation Centre", icon: GitCompareArrows, statusTag: "Phase 3" },
+  { slug: "employees", label: "Employee Management", icon: Users, statusTag: "Live" },
+  { slug: "rescue-teams", label: "Rescue Team Management", icon: UsersRound, statusTag: "Live" },
   { slug: "teams", label: "Rescue Team Tracking", icon: Compass, statusTag: "Phase 4" },
   { slug: "communication", label: "Interdepartmental Communication", icon: MessageSquare, statusTag: "Phase 4" },
   { slug: "notifications", label: "Notifications", icon: Bell, statusTag: "Realtime" },

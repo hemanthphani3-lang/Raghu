@@ -1,6 +1,17 @@
 import { useRef, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Activity, AlertTriangle, KeyRound, Loader2, Lock, RefreshCw, ServerCrash, Terminal, Zap } from "lucide-react";
+import {
+  Activity,
+  AlertTriangle,
+  KeyRound,
+  Loader2,
+  Lock,
+  RefreshCw,
+  ServerCrash,
+  ShieldCheck,
+  Terminal,
+  Zap,
+} from "lucide-react";
 import { BrandLogo } from "@/components/BrandLogo";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -12,11 +23,22 @@ import { getDeveloperEnv } from "@/config/env";
 import { useDevAuth } from "@/features/auth/AuthContext";
 import { cn } from "@/lib/utils";
 
-const QUICK_ACCESS_DEVELOPER = {
-  label: "Developer Analyst",
-  email: "dev@pravah.local",
-  subtitle: "developer_analyst · Telemetry & Simulation Console",
-};
+const QUICK_ACCESS_ACCOUNTS = [
+  {
+    key: "developer",
+    ariaLabel: "Quick Access Developer Analyst",
+    label: "Developer Analyst",
+    email: "dev@pravah.local",
+    subtitle: "developer_analyst · Telemetry & Simulation Console",
+  },
+  {
+    key: "system_admin",
+    ariaLabel: "Quick Access System Admin",
+    label: "System Administrator",
+    email: "admin@pravah.local",
+    subtitle: "system_admin · Dynamic Department Administration",
+  },
+] as const;
 
 export function LoginPage() {
   const { api, signInWithPassword, refreshProfile, status, errorMessage } = useDevAuth();
@@ -26,7 +48,7 @@ export function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [quickLoading, setQuickLoading] = useState(false);
+  const [quickLoadingKey, setQuickLoadingKey] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [quickAccessHint, setQuickAccessHint] = useState<string | null>(null);
 
@@ -49,7 +71,7 @@ export function LoginPage() {
       setFormError(err instanceof Error ? err.message : "Authentication failed.");
     } finally {
       setSubmitting(false);
-      setQuickLoading(false);
+      setQuickLoadingKey(null);
     }
   };
 
@@ -58,24 +80,23 @@ export function LoginPage() {
     await authenticate(email, password);
   };
 
-  const handleQuickAccess = async () => {
+  const handleQuickAccess = async (account: (typeof QUICK_ACCESS_ACCOUNTS)[number]) => {
     if (!env.isConfigured || submitting) return;
-    setEmail(QUICK_ACCESS_DEVELOPER.email);
+    setEmail(account.email);
     setFormError(null);
     const effectivePassword = env.demoQuickAccessPassword || password;
     if (!effectivePassword) {
       setQuickAccessHint(
-        `Selected ${QUICK_ACCESS_DEVELOPER.label} (${QUICK_ACCESS_DEVELOPER.email}). Enter your password below to sign in, or configure VITE_DEMO_QUICK_ACCESS_PASSWORD for 1-click access.`,
+        `Selected ${account.label} (${account.email}). Enter your password below to sign in, or configure VITE_DEMO_QUICK_ACCESS_PASSWORD for 1-click access.`,
       );
       passwordInputRef.current?.focus();
       return;
     }
-    setQuickLoading(true);
-    await authenticate(QUICK_ACCESS_DEVELOPER.email, effectivePassword);
+    setQuickLoadingKey(account.key);
+    await authenticate(account.email, effectivePassword);
   };
 
   const isOneClickReady = Boolean(env.demoQuickAccessPassword || password);
-  const isSelected = email.trim().toLowerCase() === QUICK_ACCESS_DEVELOPER.email;
   const isApiOnline = rootHealth.isSuccess;
   const isCheckingApi = !isApiOnline && (rootHealth.isPending || rootHealth.isFetching);
 
@@ -161,28 +182,45 @@ export function LoginPage() {
                   {isOneClickReady ? "1-Click Ready" : "Select & Enter Password"}
                 </Badge>
               </div>
-              <button
-                type="button"
-                disabled={submitting || !env.isConfigured}
-                onClick={() => void handleQuickAccess()}
-                aria-label="Quick Access Developer Analyst"
-                className={cn(
-                  "flex w-full items-center gap-3 rounded-md border bg-white px-3 py-2.5 text-left transition hover:border-blue-400 hover:bg-blue-50/40 disabled:cursor-not-allowed disabled:opacity-60",
-                  isSelected ? "border-blue-600 ring-1 ring-blue-600" : "border-slate-200",
-                )}
-              >
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-blue-200 bg-blue-50 text-blue-700">
-                  <Terminal className="h-4 w-4" />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-xs font-semibold text-slate-900">
-                    {quickLoading ? "Signing into Developer Console..." : QUICK_ACCESS_DEVELOPER.label}
-                  </span>
-                  <span className="block truncate text-[11px] text-slate-500">
-                    {QUICK_ACCESS_DEVELOPER.email} &middot; {QUICK_ACCESS_DEVELOPER.subtitle}
-                  </span>
-                </span>
-              </button>
+              <div className="space-y-2">
+                {QUICK_ACCESS_ACCOUNTS.map((account) => {
+                  const isSelected = email.trim().toLowerCase() === account.email;
+                  const isLoadingAccount = quickLoadingKey === account.key;
+                  const isAdminAccount = account.key === "system_admin";
+                  return (
+                    <button
+                      key={account.key}
+                      type="button"
+                      disabled={submitting || !env.isConfigured}
+                      onClick={() => void handleQuickAccess(account)}
+                      aria-label={account.ariaLabel}
+                      className={cn(
+                        "flex w-full items-center gap-3 rounded-md border bg-white px-3 py-2.5 text-left transition hover:border-blue-400 hover:bg-blue-50/40 disabled:cursor-not-allowed disabled:opacity-60",
+                        isSelected ? "border-blue-600 ring-1 ring-blue-600" : "border-slate-200",
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "flex h-8 w-8 shrink-0 items-center justify-center rounded-md border",
+                          isAdminAccount
+                            ? "border-indigo-200 bg-indigo-50 text-indigo-700"
+                            : "border-blue-200 bg-blue-50 text-blue-700",
+                        )}
+                      >
+                        {isAdminAccount ? <ShieldCheck className="h-4 w-4" /> : <Terminal className="h-4 w-4" />}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-xs font-semibold text-slate-900">
+                          {isLoadingAccount ? `Signing in as ${account.label}...` : account.label}
+                        </span>
+                        <span className="block truncate text-[11px] text-slate-500">
+                          {account.email} &middot; {account.subtitle}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
               {quickAccessHint && (
                 <p className="mt-2.5 flex items-center gap-1.5 text-xs text-blue-700">
                   <KeyRound className="h-3.5 w-3.5 shrink-0" />

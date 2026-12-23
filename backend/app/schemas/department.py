@@ -7,7 +7,7 @@ from uuid import UUID
 
 from pydantic import Field
 
-from app.schemas.common import DepartmentCategory, GeoPoint, PaginationMeta, PRAVAHBaseSchema, UTCDatetime
+from app.schemas.common import DepartmentCategory, GeoPoint, HazardType, PaginationMeta, PRAVAHBaseSchema, UTCDatetime
 
 
 class DepartmentSummary(PRAVAHBaseSchema):
@@ -17,6 +17,8 @@ class DepartmentSummary(PRAVAHBaseSchema):
     short_name: str
     category: DepartmentCategory
     is_active: bool = True
+    is_emergency_response_eligible: bool = True
+    assigned_hazard_categories: list[HazardType] = Field(default_factory=list)
 
 
 class DepartmentResponse(DepartmentSummary):
@@ -25,6 +27,7 @@ class DepartmentResponse(DepartmentSummary):
     contact_email: str | None = None
     headquarters_address: str | None = None
     headquarters_location: GeoPoint | None = None
+    admin_emails: list[str] = Field(default_factory=list)
     created_at: UTCDatetime
     updated_at: UTCDatetime
 

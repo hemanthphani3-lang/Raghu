@@ -252,7 +252,9 @@ class GeminiMultimodalProvider(MultimodalLLMProvider):
             evidence_conflicts=conflicts,
             suggested_capabilities=[str(c) for c in (parsed.get("suggested_capabilities") or [])],
             suggested_departments=[
-                d for d in (parsed.get("suggested_departments") or []) if d in {"police", "fire_rescue", "medical_health", "transport", "power_epdcl"}
+                d.strip()
+                for d in (parsed.get("suggested_departments") or [])
+                if isinstance(d, str) and re.fullmatch(r"[a-z][a-z0-9_]{1,63}", d.strip())
             ] or list(CATEGORY_PRIMARY_DEPARTMENTS.get(primary, [])),
             uncertainty_indicator=uncertainty,
             uncertainty_reason=(

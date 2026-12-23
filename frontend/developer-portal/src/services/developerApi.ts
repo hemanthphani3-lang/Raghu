@@ -6,7 +6,10 @@ import type {
   AuditRecordResponse,
   AuthContextResponse,
   DatabaseHealthResponse,
+  DepartmentAdminDetailResponse,
+  DepartmentCreateRequest,
   DepartmentListResponse,
+  DepartmentUpdateRequest,
   DeveloperSimulationResponse,
   GeospatialAnalyticsSummaryResponse,
   HazardType,
@@ -161,6 +164,32 @@ export class DeveloperPortalApi {
 
   async getPhase4AnalyticsSummary(): Promise<Phase4AnalyticsSummaryResponse> {
     const { data } = await this.http.get<Phase4AnalyticsSummaryResponse>("/api/v1/analytics/phase4");
+    return data;
+  }
+
+  async listDepartmentsAdmin(): Promise<DepartmentAdminDetailResponse[]> {
+    const { data } = await this.http.get<DepartmentAdminDetailResponse[]>(
+      "/api/v1/departments/admin/all",
+    );
+    return data;
+  }
+
+  async createDepartment(payload: DepartmentCreateRequest): Promise<DepartmentAdminDetailResponse> {
+    const { data } = await this.http.post<DepartmentAdminDetailResponse>(
+      "/api/v1/departments",
+      payload,
+    );
+    return data;
+  }
+
+  async updateDepartment(
+    departmentId: string,
+    payload: DepartmentUpdateRequest,
+  ): Promise<DepartmentAdminDetailResponse> {
+    const { data } = await this.http.patch<DepartmentAdminDetailResponse>(
+      `/api/v1/departments/${departmentId}`,
+      payload,
+    );
     return data;
   }
 }

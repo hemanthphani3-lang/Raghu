@@ -216,6 +216,9 @@ export interface DepartmentRecord {
   headquarters_address?: string | null;
   headquarters_location?: GeoPoint | null;
   is_active: boolean;
+  is_emergency_response_eligible?: boolean;
+  assigned_hazard_categories?: HazardType[];
+  admin_emails?: string[];
   created_at: UTCDatetime;
   updated_at: UTCDatetime;
 }
@@ -1486,6 +1489,169 @@ export interface Phase4AnalyticsSummaryResponse {
   privacy_notice: string;
   generated_at: UTCDatetime;
 }
+
+export type DutyStatus = "available" | "on_mission" | "standby" | "off_duty" | "unavailable";
+
+export interface DepartmentAdminAssignInput {
+  email: string;
+  full_name: string;
+  password?: string | null;
+  phone?: string | null;
+}
+
+export interface DepartmentCreateRequest {
+  code: string;
+  name: string;
+  short_name: string;
+  category: DepartmentCategory;
+  description?: string | null;
+  contact_phone?: string | null;
+  contact_email?: string | null;
+  headquarters_address?: string | null;
+  headquarters_location?: GeoPoint | null;
+  assigned_hazard_categories?: HazardType[];
+  is_emergency_response_eligible?: boolean;
+  is_active?: boolean;
+  admin_user?: DepartmentAdminAssignInput | null;
+}
+
+export interface DepartmentUpdateRequest {
+  name?: string | null;
+  short_name?: string | null;
+  category?: DepartmentCategory | null;
+  description?: string | null;
+  contact_phone?: string | null;
+  contact_email?: string | null;
+  headquarters_address?: string | null;
+  headquarters_location?: GeoPoint | null;
+  assigned_hazard_categories?: HazardType[] | null;
+  is_emergency_response_eligible?: boolean | null;
+  is_active?: boolean | null;
+  admin_user?: DepartmentAdminAssignInput | null;
+}
+
+export interface DepartmentAdminBrief {
+  profile_id: UUID;
+  full_name: string;
+  email?: string | null;
+  is_active: boolean;
+}
+
+export interface DepartmentAdminDetailResponse extends DepartmentRecord {
+  admins: DepartmentAdminBrief[];
+  employee_count: number;
+  active_team_count: number;
+}
+
+export type EmployeeRoleCode =
+  | "rescue_personnel"
+  | "department_officer"
+  | "department_dispatcher"
+  | "department_admin";
+
+export interface EmployeeCreateRequest {
+  full_name: string;
+  employee_code: string;
+  email: string;
+  password: string;
+  phone?: string | null;
+  designation?: string | null;
+  role_code?: EmployeeRoleCode;
+  capabilities?: string[];
+  availability_status?: DutyStatus;
+}
+
+export interface EmployeeUpdateRequest {
+  full_name?: string | null;
+  employee_code?: string | null;
+  phone?: string | null;
+  designation?: string | null;
+  role_code?: EmployeeRoleCode | null;
+  capabilities?: string[] | null;
+  availability_status?: DutyStatus | null;
+  is_active?: boolean | null;
+  reset_password?: string | null;
+}
+
+export interface EmployeeRecordResponse {
+  profile_id: UUID;
+  personnel_id: UUID | null;
+  department_id: UUID;
+  department_code: string;
+  department_name: string;
+  team_id: UUID | null;
+  team_code: string | null;
+  team_name: string | null;
+  employee_code: string;
+  full_name: string;
+  email: string | null;
+  phone: string | null;
+  designation: string | null;
+  role_code: string;
+  role_name: string;
+  capabilities: string[];
+  availability_status: DutyStatus;
+  is_team_lead: boolean;
+  is_active: boolean;
+  created_at: UTCDatetime;
+}
+
+export interface RescueTeamMemberBrief {
+  profile_id: UUID;
+  personnel_id: UUID;
+  employee_code: string;
+  full_name: string;
+  designation: string | null;
+  availability_status: DutyStatus;
+  is_team_lead: boolean;
+  capabilities: string[];
+}
+
+export interface RescueTeamCreateRequest {
+  team_code: string;
+  name: string;
+  capacity: number;
+  capabilities?: string[];
+  member_profile_ids?: UUID[];
+  leader_profile_id?: UUID | null;
+  status?: TeamStatus;
+  base_location?: GeoPoint | null;
+}
+
+export interface RescueTeamUpdateRequest {
+  name?: string | null;
+  capacity?: number | null;
+  capabilities?: string[] | null;
+  member_profile_ids?: UUID[] | null;
+  leader_profile_id?: UUID | null;
+  status?: TeamStatus | null;
+  is_active?: boolean | null;
+  base_location?: GeoPoint | null;
+  trigger_reoptimization?: boolean;
+}
+
+export interface RescueTeamManagementResponse {
+  id: UUID;
+  department_id: UUID;
+  department_code: string;
+  department_name: string;
+  team_code: string;
+  name: string;
+  status: TeamStatus;
+  capacity: number;
+  active_available_members_count: number;
+  linked_resource_id: UUID | null;
+  linked_resource_code: string | null;
+  leader_profile_id: UUID | null;
+  leader_name: string | null;
+  capabilities: string[];
+  base_location: GeoPoint | null;
+  is_active: boolean;
+  members: RescueTeamMemberBrief[];
+  created_at: UTCDatetime;
+  updated_at: UTCDatetime;
+}
+
 
 
 

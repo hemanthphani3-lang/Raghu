@@ -10,6 +10,7 @@ from app.services.auth_service import AuthService
 from app.services.department_service import DepartmentService
 from app.services.health_service import HealthService
 from app.services.incident_pipeline import IncidentIntelligenceService
+from app.services.org_management_service import OrgManagementService
 from app.services.osrm_service import OSRMRoutingService
 from app.services.phase4_operations_service import Phase4OperationsService
 from app.services.resource_service import ResourceInventoryService
@@ -75,4 +76,10 @@ def get_phase4_operations_service(
     settings: Settings = Depends(get_app_settings),
 ) -> Phase4OperationsService:
     return Phase4OperationsService(settings)
+
+
+def get_org_management_service(
+    settings: Settings = Depends(get_app_settings),
+) -> OrgManagementService:
+    return OrgManagementService(settings)
 

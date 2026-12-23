@@ -183,10 +183,18 @@ class DepartmentService:
             Department.contact_email,
             Department.headquarters_address,
             Department.is_active,
+            Department.is_emergency_response_eligible,
+            Department.assigned_hazard_categories,
             Department.created_at,
             Department.updated_at,
             literal_column("ST_Y(headquarters_location::geometry)").label("hq_lat"),
             literal_column("ST_X(headquarters_location::geometry)").label("hq_lon"),
+            literal_column(
+                "(SELECT COALESCE(array_agg(p.email), ARRAY[]::text[]) "
+                "FROM public.profiles p JOIN public.roles r ON r.id = p.role_id "
+                "WHERE p.department_id = departments.id AND r.code = 'department_admin' "
+                "AND p.is_active = TRUE AND p.email IS NOT NULL)"
+            ).label("admin_emails"),
         )
         if active_only:
             stmt = stmt.where(Department.is_active.is_(True))
@@ -214,6 +222,9 @@ class DepartmentService:
                     else None
                 ),
                 is_active=row.is_active,
+                is_emergency_response_eligible=bool(row.is_emergency_response_eligible),
+                assigned_hazard_categories=list(row.assigned_hazard_categories or []),
+                admin_emails=list(row.admin_emails or []),
                 created_at=row.created_at,
                 updated_at=row.updated_at,
             )

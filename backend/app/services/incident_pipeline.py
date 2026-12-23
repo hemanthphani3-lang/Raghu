@@ -522,7 +522,9 @@ class IncidentIntelligenceService:
 
                 # Only notify NEW departments if the merged report introduces new departmental involvement
                 existing_notified_codes = self._existing_notified_department_codes(conn, incident_id)
-                candidate_codes = self._determine_initial_department_codes(classification, is_sos=payload.is_sos)
+                candidate_codes = self._determine_initial_department_codes(
+                    classification, is_sos=payload.is_sos, active_departments=active_depts
+                )
                 is_broadcast_mode = self._should_broadcast_all(classification, is_sos=payload.is_sos)
                 new_codes = [c for c in candidate_codes if c not in existing_notified_codes]
 
@@ -580,7 +582,9 @@ class IncidentIntelligenceService:
             else:
                 clustering_label = "created_new_incident"
                 is_broadcast_mode = self._should_broadcast_all(classification, is_sos=payload.is_sos)
-                initial_codes = self._determine_initial_department_codes(classification, is_sos=payload.is_sos)
+                initial_codes = self._determine_initial_department_codes(
+                    classification, is_sos=payload.is_sos, active_departments=active_depts
+                )
 
                 primary_dept_id = (
                     dept_by_code[initial_codes[0]].id
@@ -896,7 +900,9 @@ class IncidentIntelligenceService:
 
             # Route only newly identified additional departments safely via A01/A02
             existing_codes = self._existing_notified_department_codes(conn, incident_id)
-            candidate_codes = self._determine_initial_department_codes(enriched, is_sos=False)
+            candidate_codes = self._determine_initial_department_codes(
+                enriched, is_sos=False, active_departments=active_depts
+            )
             new_codes = [c for c in candidate_codes if c not in existing_codes]
             if new_codes:
                 routing = self._routing.evaluate(
@@ -1644,7 +1650,11 @@ class IncidentIntelligenceService:
                     "severity": payload.severity_level.value,
                     "summary": f"Human classification override: {payload.reason}",
                     "evidence": json.dumps({"override_reason": payload.reason}),
-                    "rec_depts": json.dumps(CATEGORY_PRIMARY_DEPARTMENTS.get(payload.primary_category, [])),
+                    "rec_depts": json.dumps(
+                        self._codes_for_hazard_categories(
+                            [payload.primary_category], active_departments=active_depts
+                        )
+                    ),
                     "pid": principal.profile_id,
                     "now": now,
                 },
@@ -1671,7 +1681,10 @@ class IncidentIntelligenceService:
 
             if payload.re_evaluate_routing:
                 existing_notified = self._existing_notified_department_codes(conn, incident_id)
-                codes = list(CATEGORY_PRIMARY_DEPARTMENTS.get(payload.primary_category, []))
+                codes = self._codes_for_hazard_categories(
+                    [payload.primary_category, *payload.secondary_categories],
+                    active_departments=active_depts,
+                )
                 if codes:
                     plan = self._routing.evaluate(
                         DepartmentRoutingEvaluateRequest(
@@ -2474,11 +2487,57 @@ class IncidentIntelligenceService:
             return True
         return False
 
+    def _codes_for_hazard_categories(
+        self,
+        categories: list[HazardType],
+        *,
+        active_departments: list[DepartmentResponse],
+    ) -> list[str]:
+        active_codes = {d.code for d in active_departments if d.is_active}
+        codes: list[str] = []
+        for cat in categories:
+            dynamic_matches = [
+                d.code
+                for d in active_departments
+                if d.is_active and cat in (getattr(d, "assigned_hazard_categories", None) or [])
+            ]
+            candidates = (
+                dynamic_matches
+                if dynamic_matches
+                else [
+                    dc
+                    for dc in CATEGORY_PRIMARY_DEPARTMENTS.get(cat, [])
+                    if dc in active_codes
+                ]
+            )
+            for dc in candidates:
+                if dc not in codes:
+                    codes.append(dc)
+        return codes
+
     def _determine_initial_department_codes(
-        self, classification: MultimodalClassificationResult, *, is_sos: bool
+        self,
+        classification: MultimodalClassificationResult,
+        *,
+        is_sos: bool,
+        active_departments: list[DepartmentResponse] | None = None,
     ) -> list[str]:
         if self._should_broadcast_all(classification, is_sos=is_sos):
             return []
+        categories = [classification.primary_category, *classification.secondary_categories]
+        if active_departments is not None:
+            codes = self._codes_for_hazard_categories(
+                categories,
+                active_departments=active_departments,
+            )
+            if not codes:
+                eligible = [
+                    d.code
+                    for d in active_departments
+                    if d.is_active and getattr(d, "is_emergency_response_eligible", True)
+                ]
+                return eligible or [d.code for d in active_departments if d.is_active]
+            return codes
         codes = list(CATEGORY_PRIMARY_DEPARTMENTS.get(classification.primary_category, []))
         for sec in classification.secondary_categories:
             for dc in CATEGORY_PRIMARY_DEPARTMENTS.get(sec, []):
