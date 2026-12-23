@@ -191,6 +191,8 @@ class ChannelOverviewResponse(PRAVAHBaseSchema):
     channel_type: ChannelType
     incident_id: UUID | None = None
     mission_id: UUID | None = None
+    peer_department_id: UUID | None = None
+    participant_department_ids: list[UUID] = Field(default_factory=list)
     unread_count: int = 0
     last_message_preview: str | None = None
     last_message_at: UTCDatetime | None = None

@@ -1629,6 +1629,7 @@ class Phase4OperationsService:
                 (
                     i.primary_department_id = :did
                     OR i.is_all_department_broadcast = TRUE
+                    OR EXISTS (SELECT 1 FROM public.incident_department_states dis WHERE dis.incident_id = i.id AND dis.department_id = :did)
                     OR EXISTS (SELECT 1 FROM public.incident_claims ic WHERE ic.incident_id = i.id AND ic.department_id = :did AND ic.claim_status = 'active')
                     OR EXISTS (SELECT 1 FROM public.supporting_department_assignments sda WHERE sda.incident_id = i.id AND sda.department_id = :did)
                 )
@@ -1697,6 +1698,7 @@ class Phase4OperationsService:
                     FROM public.resources r
                     JOIN public.departments d ON d.id = r.owner_department_id
                     WHERE (r.owner_department_id = :did OR r.status = 'available')
+                      AND d.is_active = TRUE
                     """
                 ),
                 {"did": principal.department_id},
@@ -1724,7 +1726,7 @@ class Phase4OperationsService:
                     SELECT DISTINCT rt.id
                     FROM public.rescue_teams rt
                     LEFT JOIN public.rescue_missions rm ON rm.rescue_team_id = rt.id
-                    WHERE rt.department_id = :did
+                    WHERE (rt.department_id = :did AND rt.is_active = TRUE)
                        OR (
                            rm.id IS NOT NULL
                            AND rm.mission_status IN ('assigned', 'acknowledged', 'en_route', 'on_scene', 'in_progress')
@@ -1791,6 +1793,194 @@ class Phase4OperationsService:
             generated_at=_utc_now(),
         )
 
+    def list_developer_map_layers(
+        self,
+        *,
+        principal: AuthenticatedPrincipal,
+        department_id: UUID | None = None,
+        hazard_type: str | None = None,
+        severity: str | None = None,
+        status_filter: str | None = None,
+    ) -> DepartmentalMapLayersResponse:
+        if principal.scope not in (RoleScope.DEVELOPER, RoleScope.SYSTEM):
+            raise ForbiddenError("Cross-department GIS layers require developer or system admin authorization.")
+
+        engine = self._require_engine()
+        with engine.connect() as conn:
+            center = GeoPoint(latitude=17.6868, longitude=83.2185)
+            if department_id is not None:
+                dept_anchor = conn.execute(
+                    text(
+                        """
+                        SELECT ST_Y(headquarters_location::geometry) AS lat,
+                               ST_X(headquarters_location::geometry) AS lon
+                        FROM public.departments WHERE id = :did
+                        """
+                    ),
+                    {"did": department_id},
+                ).mappings().first()
+                if dept_anchor and dept_anchor["lat"] is not None:
+                    center = GeoPoint(latitude=float(dept_anchor["lat"]), longitude=float(dept_anchor["lon"]))
+
+            inc_where = ["i.status <> 'duplicate_merged'"]
+            params: dict[str, Any] = {}
+            if department_id is not None:
+                inc_where.append(
+                    """
+                    (
+                        i.primary_department_id = :did
+                        OR i.is_all_department_broadcast = TRUE
+                        OR EXISTS (SELECT 1 FROM public.incident_department_states dis WHERE dis.incident_id = i.id AND dis.department_id = :did)
+                        OR EXISTS (SELECT 1 FROM public.incident_claims ic WHERE ic.incident_id = i.id AND ic.department_id = :did AND ic.claim_status = 'active')
+                        OR EXISTS (SELECT 1 FROM public.supporting_department_assignments sda WHERE sda.incident_id = i.id AND sda.department_id = :did)
+                    )
+                    """
+                )
+                params["did"] = department_id
+            if hazard_type:
+                inc_where.append("i.hazard_type = CAST(:ht AS public.hazard_type)")
+                params["ht"] = hazard_type
+            if severity:
+                inc_where.append("i.severity_level = CAST(:sev AS public.severity_level)")
+                params["sev"] = severity
+            if status_filter:
+                inc_where.append("i.status = CAST(:st AS public.incident_status)")
+                params["st"] = status_filter
+
+            inc_rows = conn.execute(
+                text(
+                    f"""
+                    SELECT i.id, i.incident_code, i.title, i.hazard_type::text AS hazard_type,
+                           i.severity_level::text AS severity_level, i.status::text AS status,
+                           i.report_count, i.outside_city_boundary,
+                           ST_Y(COALESCE(i.centroid_location, i.initial_location)::geometry) AS lat,
+                           ST_X(COALESCE(i.centroid_location, i.initial_location)::geometry) AS lon,
+                           d.code AS dept_code,
+                           uar.urgency_score
+                    FROM public.incidents i
+                    LEFT JOIN public.departments d ON d.id = i.primary_department_id
+                    LEFT JOIN public.urgency_assessment_records uar
+                      ON uar.incident_id = i.id AND uar.is_current = TRUE
+                    WHERE {' AND '.join(inc_where)}
+                    ORDER BY uar.urgency_score DESC NULLS LAST, i.last_reported_at DESC
+                    LIMIT 200
+                    """
+                ),
+                params,
+            ).mappings().all()
+
+            incidents = [
+                MapIncidentMarker(
+                    incident_id=r["id"],
+                    incident_code=r["incident_code"],
+                    title=r["title"],
+                    hazard_type=HazardType(r["hazard_type"]),
+                    severity_level=SeverityLevel(r["severity_level"]),
+                    status=r["status"],
+                    urgency_score=float(r["urgency_score"]) if r["urgency_score"] is not None else None,
+                    report_count=int(r["report_count"]),
+                    location=GeoPoint(latitude=float(r["lat"]), longitude=float(r["lon"])),
+                    primary_department_code=r["dept_code"],
+                    outside_city_boundary=bool(r["outside_city_boundary"]),
+                )
+                for r in inc_rows
+                if r["lat"] is not None and r["lon"] is not None
+            ]
+
+            res_where = ["d.is_active = TRUE"]
+            if department_id is not None:
+                res_where.append("r.owner_department_id = :did")
+            res_rows = conn.execute(
+                text(
+                    f"""
+                    SELECT r.id, r.resource_code, r.name, r.resource_type, r.status::text AS status,
+                           r.available_quantity, r.total_quantity, r.is_simulated,
+                           d.code AS dept_code,
+                           ST_Y(COALESCE(r.current_location, r.home_location)::geometry) AS lat,
+                           ST_X(COALESCE(r.current_location, r.home_location)::geometry) AS lon
+                    FROM public.resources r
+                    JOIN public.departments d ON d.id = r.owner_department_id
+                    WHERE {' AND '.join(res_where)}
+                    ORDER BY d.code ASC, r.resource_code ASC
+                    LIMIT 250
+                    """
+                ),
+                params,
+            ).mappings().all()
+            resources = [
+                MapResourceMarker(
+                    resource_id=r["id"],
+                    resource_code=r["resource_code"],
+                    name=r["name"],
+                    resource_type=r["resource_type"],
+                    status=r["status"],
+                    owner_department_code=r["dept_code"],
+                    available_quantity=int(r["available_quantity"]),
+                    total_quantity=int(r["total_quantity"]),
+                    location=GeoPoint(latitude=float(r["lat"]), longitude=float(r["lon"])),
+                    is_simulated=bool(r["is_simulated"]),
+                )
+                for r in res_rows
+                if r["lat"] is not None and r["lon"] is not None
+            ]
+
+            team_where = ["rt.is_active = TRUE"]
+            if department_id is not None:
+                team_where.append("rt.department_id = :did")
+            team_ids = conn.execute(
+                text(f"SELECT rt.id FROM public.rescue_teams rt WHERE {' AND '.join(team_where)} ORDER BY rt.team_code ASC"),
+                params,
+            ).scalars().all()
+            teams = [
+                snap
+                for tid in team_ids
+                if (snap := self._latest_team_location(conn, rescue_team_id=tid)) is not None
+            ]
+
+            route_where = ["1=1"]
+            if department_id is not None:
+                route_where.append("rm.department_id = :did")
+            route_rows = conn.execute(
+                text(
+                    f"""
+                    SELECT rm.id AS mission_id, rm.mission_code, rm.incident_id,
+                           rt.team_code AS rescue_team_code,
+                           rm.mission_status::text AS mission_status,
+                           rm.route_source, rm.estimated_distance_m,
+                           rm.estimated_duration_s, rm.route_geometry
+                    FROM public.rescue_missions rm
+                    LEFT JOIN public.rescue_teams rt ON rt.id = rm.rescue_team_id
+                    WHERE {' AND '.join(route_where)}
+                    ORDER BY rm.created_at DESC
+                    LIMIT 100
+                    """
+                ),
+                params,
+            ).mappings().all()
+            routes = [
+                MapRouteFeature(
+                    mission_id=r["mission_id"],
+                    mission_code=r["mission_code"],
+                    incident_id=r["incident_id"],
+                    rescue_team_code=r["rescue_team_code"],
+                    mission_status=MissionStatus(r["mission_status"]),
+                    route_source=r["route_source"],
+                    estimated_distance_m=r["estimated_distance_m"],
+                    estimated_duration_s=r["estimated_duration_s"],
+                    route_geometry=r["route_geometry"],
+                )
+                for r in route_rows
+            ]
+
+        return DepartmentalMapLayersResponse(
+            viewport_center=center,
+            incidents=incidents,
+            resources=resources,
+            rescue_teams=teams,
+            routes=routes,
+            generated_at=_utc_now(),
+        )
+
     def get_rescue_mission_map(
         self, *, mission_id: UUID, principal: AuthenticatedPrincipal
     ) -> RescueMissionMapResponse:
@@ -1815,6 +2005,30 @@ class Phase4OperationsService:
     # 4. Interdepartmental & Mission Realtime Communication
     # -------------------------------------------------------------------------
 
+    def _enroll_department_profiles(
+        self,
+        conn: Connection,
+        *,
+        channel_id: UUID,
+        department_ids: list[UUID],
+    ) -> None:
+        clean_ids = [did for did in dict.fromkeys(department_ids) if did is not None]
+        if not clean_ids:
+            return
+        conn.execute(
+            text(
+                """
+                INSERT INTO public.channel_memberships (channel_id, profile_id, department_id, member_role)
+                SELECT :cid, p.id, p.department_id, CAST('member' AS public.channel_member_role)
+                FROM public.profiles p
+                WHERE p.department_id = ANY(:dids)
+                  AND p.is_active = TRUE
+                ON CONFLICT (channel_id, profile_id) DO NOTHING
+                """
+            ),
+            {"cid": channel_id, "dids": clean_ids},
+        )
+
     def _can_access_channel(
         self, conn: Connection, *, channel_row: Any, principal: AuthenticatedPrincipal
     ) -> bool:
@@ -1832,8 +2046,19 @@ class Phase4OperationsService:
         if is_member is not None:
             return True
 
+        ccode = str(channel_row.get("channel_code") or "")
         ctype = channel_row["channel_type"]
         if principal.scope == RoleScope.DEPARTMENT:
+            if ccode.startswith("DEPT-DM-"):
+                if principal.department_id is None:
+                    return False
+                dept_member = conn.execute(
+                    text(
+                        "SELECT 1 FROM public.channel_memberships WHERE channel_id = :cid AND department_id = :did LIMIT 1"
+                    ),
+                    {"cid": channel_row["id"], "did": principal.department_id},
+                ).first()
+                return dept_member is not None
             if ctype in ("interdepartmental", "broadcast"):
                 return True
             if ctype == "incident_war_room" and channel_row["incident_id"] and principal.department_id:
@@ -1873,6 +2098,10 @@ class Phase4OperationsService:
             raise ForbiddenError("Communication channels are restricted to authorized departments and rescue teams.")
 
         engine = self._require_engine()
+        enroll_depts: list[UUID] = []
+        if principal.department_id is not None:
+            enroll_depts.append(principal.department_id)
+
         with engine.begin() as conn:
             if payload.channel_type == ChannelType.INCIDENT_WAR_ROOM and payload.incident_id:
                 if (
@@ -1885,31 +2114,64 @@ class Phase4OperationsService:
                     raise ForbiddenError("Department cannot open chat for an unrelated incident.")
                 channel_code = f"INC-ROOM-{str(payload.incident_id)}"
                 inc = conn.execute(
-                    text("SELECT incident_code, title FROM public.incidents WHERE id = :iid"),
+                    text("SELECT incident_code, title, primary_department_id FROM public.incidents WHERE id = :iid"),
                     {"iid": payload.incident_id},
                 ).mappings().first()
                 ch_name = payload.name or (
                     f"{inc['incident_code']} Coordination" if inc else "Incident Coordination Room"
                 )
+                if inc and inc["primary_department_id"]:
+                    enroll_depts.append(inc["primary_department_id"])
+                extra_depts = conn.execute(
+                    text(
+                        """
+                        SELECT DISTINCT department_id FROM public.incident_department_states WHERE incident_id = :iid
+                        UNION
+                        SELECT DISTINCT department_id FROM public.supporting_department_assignments WHERE incident_id = :iid
+                        UNION
+                        SELECT DISTINCT department_id FROM public.incident_claims WHERE incident_id = :iid AND claim_status = 'active'
+                        """
+                    ),
+                    {"iid": payload.incident_id},
+                ).scalars().all()
+                enroll_depts.extend([d for d in extra_depts if d is not None])
             elif payload.channel_type == ChannelType.MISSION_TACTICAL and payload.mission_id:
                 channel_code = f"MIS-TAC-{str(payload.mission_id)}"
                 mis = conn.execute(
-                    text("SELECT mission_code, incident_id FROM public.rescue_missions WHERE id = :mid"),
+                    text("SELECT mission_code, incident_id, department_id FROM public.rescue_missions WHERE id = :mid"),
                     {"mid": payload.mission_id},
                 ).mappings().first()
                 if mis is None:
                     raise NotFoundError("Rescue mission not found.")
                 ch_name = payload.name or f"{mis['mission_code']} Tactical Radio"
                 payload_inc_id = mis["incident_id"]
+                if mis["department_id"]:
+                    enroll_depts.append(mis["department_id"])
             elif payload.channel_type == ChannelType.INTERDEPARTMENTAL and payload.target_department_id and principal.department_id:
+                if payload.target_department_id == principal.department_id:
+                    raise ValidationFailedError("Select another active department for direct interdepartmental messaging.")
+                dept_rows = conn.execute(
+                    text("SELECT id, short_name, name FROM public.departments WHERE id = ANY(:dids) AND is_active = TRUE"),
+                    {"dids": [principal.department_id, payload.target_department_id]},
+                ).mappings().all()
+                dept_map = {r["id"]: r for r in dept_rows}
+                if payload.target_department_id not in dept_map:
+                    raise NotFoundError("Target active department not found.")
+                my_label = dept_map.get(principal.department_id, {}).get("short_name") or (principal.department_code or "DEPT")
+                peer_label = dept_map[payload.target_department_id]["short_name"]
                 pair = sorted([str(principal.department_id), str(payload.target_department_id)])
                 channel_code = f"DEPT-DM-{pair[0][:8]}-{pair[1][:8]}"
-                ch_name = payload.name or "Direct Interdepartmental Desk"
+                ch_name = payload.name or f"{my_label} <-> {peer_label}"
                 payload_inc_id = payload.incident_id
+                enroll_depts.append(payload.target_department_id)
             else:
                 channel_code = "PRAVAH-INTERDEPT-OPS"
-                ch_name = payload.name or "All-5 Departmental Ops Desk"
+                ch_name = payload.name or "All Active Departments Ops Desk"
                 payload_inc_id = payload.incident_id
+                all_active_depts = conn.execute(
+                    text("SELECT id FROM public.departments WHERE is_active = TRUE")
+                ).scalars().all()
+                enroll_depts.extend(all_active_depts)
 
             existing = conn.execute(
                 text(
@@ -1946,29 +2208,47 @@ class Phase4OperationsService:
                 ).scalar_one()
             else:
                 cid = existing["id"]
+                if existing["name"] == "Direct Interdepartmental Desk" and ch_name != existing["name"]:
+                    conn.execute(
+                        text("UPDATE public.communication_channels SET name = :cname WHERE id = :cid"),
+                        {"cname": ch_name, "cid": cid},
+                    )
 
             conn.execute(
                 text(
                     """
                     INSERT INTO public.channel_memberships (channel_id, profile_id, department_id, member_role)
-                    VALUES (:cid, :pid, :did, 'member')
+                    VALUES (:cid, :pid, :did, CAST('member' AS public.channel_member_role))
                     ON CONFLICT (channel_id, profile_id) DO NOTHING
                     """
                 ),
                 {"cid": cid, "pid": principal.profile_id, "did": principal.department_id},
             )
+            self._enroll_department_profiles(conn, channel_id=cid, department_ids=enroll_depts)
 
             ch = conn.execute(
                 text(
                     """
-                    SELECT id, channel_code, name, channel_type::text AS channel_type,
-                           incident_id, mission_id, created_at
-                    FROM public.communication_channels WHERE id = :cid
+                    SELECT cc.id, cc.channel_code, cc.name, cc.channel_type::text AS channel_type,
+                           cc.incident_id, cc.mission_id, cc.created_at,
+                           ARRAY(
+                               SELECT DISTINCT cm2.department_id
+                               FROM public.channel_memberships cm2
+                               WHERE cm2.channel_id = cc.id AND cm2.department_id IS NOT NULL
+                           ) AS participant_depts
+                    FROM public.communication_channels cc
+                    WHERE cc.id = :cid
                     """
                 ),
                 {"cid": cid},
             ).mappings().one()
 
+        part_depts = [UUID(str(d)) for d in (ch["participant_depts"] or []) if d is not None]
+        peer_dept_id = (
+            next((d for d in part_depts if d != principal.department_id), payload.target_department_id)
+            if ch["channel_code"].startswith("DEPT-DM-")
+            else None
+        )
         return ChannelOverviewResponse(
             id=ch["id"],
             channel_code=ch["channel_code"],
@@ -1976,6 +2256,8 @@ class Phase4OperationsService:
             channel_type=ChannelType(ch["channel_type"]),
             incident_id=ch["incident_id"],
             mission_id=ch["mission_id"],
+            peer_department_id=peer_dept_id,
+            participant_department_ids=part_depts,
             unread_count=0,
             created_at=ch["created_at"],
         )
@@ -1986,7 +2268,7 @@ class Phase4OperationsService:
 
         engine = self._require_engine()
         with engine.begin() as conn:
-            # Ensure global interdepartmental ops room exists for all departments
+            # Ensure global interdepartmental ops room exists and caller is enrolled in org/DM channels
             if principal.scope == RoleScope.DEPARTMENT:
                 existing_ops = conn.execute(
                     text("SELECT id FROM public.communication_channels WHERE channel_code = 'PRAVAH-INTERDEPT-OPS'")
@@ -1998,7 +2280,7 @@ class Phase4OperationsService:
                             INSERT INTO public.communication_channels (
                                 channel_code, name, channel_type, created_by_profile_id
                             )
-                            VALUES ('PRAVAH-INTERDEPT-OPS', 'All-5 Departmental Ops Desk', 'interdepartmental', :actor)
+                            VALUES ('PRAVAH-INTERDEPT-OPS', 'All Active Departments Ops Desk', CAST('interdepartmental' AS public.channel_type), :actor)
                             ON CONFLICT (channel_code) DO NOTHING
                             RETURNING id
                             """
@@ -2010,11 +2292,26 @@ class Phase4OperationsService:
                         text(
                             """
                             INSERT INTO public.channel_memberships (channel_id, profile_id, department_id, member_role)
-                            VALUES (:cid, :pid, :did, 'member')
+                            VALUES (:cid, :pid, :did, CAST('member' AS public.channel_member_role))
                             ON CONFLICT (channel_id, profile_id) DO NOTHING
                             """
                         ),
                         {"cid": existing_ops, "pid": principal.profile_id, "did": principal.department_id},
+                    )
+                if principal.department_id is not None:
+                    conn.execute(
+                        text(
+                            """
+                            INSERT INTO public.channel_memberships (channel_id, profile_id, department_id, member_role)
+                            SELECT DISTINCT cm_other.channel_id, :pid, :did, CAST('member' AS public.channel_member_role)
+                            FROM public.channel_memberships cm_other
+                            JOIN public.communication_channels cc ON cc.id = cm_other.channel_id
+                            WHERE cm_other.department_id = :did
+                              AND cc.is_archived = FALSE
+                            ON CONFLICT (channel_id, profile_id) DO NOTHING
+                            """
+                        ),
+                        {"pid": principal.profile_id, "did": principal.department_id},
                     )
 
             rows = conn.execute(
@@ -2024,13 +2321,18 @@ class Phase4OperationsService:
                            cc.incident_id, cc.mission_id, cc.created_at,
                            cm.last_read_at,
                            (SELECT m.body FROM public.messages m WHERE m.channel_id = cc.id ORDER BY m.sent_at DESC LIMIT 1) AS last_body,
-                           (SELECT m.sent_at FROM public.messages m WHERE m.channel_id = cc.id ORDER BY m.sent_at DESC LIMIT 1) AS last_sent
+                           (SELECT m.sent_at FROM public.messages m WHERE m.channel_id = cc.id ORDER BY m.sent_at DESC LIMIT 1) AS last_sent,
+                           ARRAY(
+                               SELECT DISTINCT cm2.department_id
+                               FROM public.channel_memberships cm2
+                               WHERE cm2.channel_id = cc.id AND cm2.department_id IS NOT NULL
+                           ) AS participant_depts
                     FROM public.communication_channels cc
                     LEFT JOIN public.channel_memberships cm
                       ON cm.channel_id = cc.id AND cm.profile_id = :pid
                     WHERE cc.is_archived = FALSE
                     ORDER BY COALESCE((SELECT MAX(sent_at) FROM public.messages m WHERE m.channel_id = cc.id), cc.created_at) DESC
-                    LIMIT 50
+                    LIMIT 100
                     """
                 ),
                 {"pid": principal.profile_id},
@@ -2051,6 +2353,12 @@ class Phase4OperationsService:
                     unread_sql += " AND sent_at > :lr"
                     unread_params["lr"] = last_read
                 unread = conn.execute(text(unread_sql), unread_params).scalar_one()
+                part_depts = [UUID(str(d)) for d in (r["participant_depts"] or []) if d is not None]
+                peer_dept_id = (
+                    next((d for d in part_depts if d != principal.department_id), None)
+                    if str(r["channel_code"]).startswith("DEPT-DM-")
+                    else None
+                )
                 items.append(
                     ChannelOverviewResponse(
                         id=r["id"],
@@ -2059,6 +2367,8 @@ class Phase4OperationsService:
                         channel_type=ChannelType(r["channel_type"]),
                         incident_id=r["incident_id"],
                         mission_id=r["mission_id"],
+                        peer_department_id=peer_dept_id,
+                        participant_department_ids=part_depts,
                         unread_count=int(unread),
                         last_message_preview=r["last_body"],
                         last_message_at=r["last_sent"],
@@ -2079,7 +2389,7 @@ class Phase4OperationsService:
         with engine.connect() as conn:
             ch = conn.execute(
                 text(
-                    "SELECT id, channel_type::text AS channel_type, incident_id, mission_id FROM public.communication_channels WHERE id = :cid"
+                    "SELECT id, channel_code, name, channel_type::text AS channel_type, incident_id, mission_id FROM public.communication_channels WHERE id = :cid"
                 ),
                 {"cid": channel_id},
             ).mappings().first()
@@ -2142,10 +2452,11 @@ class Phase4OperationsService:
     ) -> EnrichedMessageResponse:
         engine = self._require_engine()
         now = _utc_now()
+        clean_body = body.strip()
         with engine.begin() as conn:
             ch = conn.execute(
                 text(
-                    "SELECT id, channel_type::text AS channel_type, incident_id, mission_id FROM public.communication_channels WHERE id = :cid"
+                    "SELECT id, channel_code, name, channel_type::text AS channel_type, incident_id, mission_id FROM public.communication_channels WHERE id = :cid"
                 ),
                 {"cid": channel_id},
             ).mappings().first()
@@ -2158,7 +2469,7 @@ class Phase4OperationsService:
                 text(
                     """
                     INSERT INTO public.channel_memberships (channel_id, profile_id, department_id, member_role, last_read_at)
-                    VALUES (:cid, :pid, :did, 'member', :now_ts)
+                    VALUES (:cid, :pid, :did, CAST('member' AS public.channel_member_role), :now_ts)
                     ON CONFLICT (channel_id, profile_id) DO UPDATE SET last_read_at = :now_ts
                     """
                 ),
@@ -2184,11 +2495,56 @@ class Phase4OperationsService:
                     "pid": principal.profile_id,
                     "did": principal.department_id,
                     "mtype": message_type.value,
-                    "body": body.strip(),
+                    "body": clean_body,
                     "meta": json.dumps(metadata or {}, default=str),
                     "now_ts": now,
                 },
             ).scalar_one()
+
+            # Deliver persistent & realtime notifications to recipient departments
+            if ch["channel_code"] == "PRAVAH-INTERDEPT-OPS" or ch["channel_type"] == "broadcast":
+                recipient_depts = conn.execute(
+                    text("SELECT id FROM public.departments WHERE is_active = TRUE AND id <> :sender_did"),
+                    {"sender_did": principal.department_id or UUID("00000000-0000-0000-0000-000000000000")},
+                ).scalars().all()
+                alert_scope = "broadcast"
+            else:
+                recipient_depts = conn.execute(
+                    text(
+                        """
+                        SELECT DISTINCT cm.department_id
+                        FROM public.channel_memberships cm
+                        WHERE cm.channel_id = :cid
+                          AND cm.department_id IS NOT NULL
+                          AND cm.department_id <> :sender_did
+                        """
+                    ),
+                    {
+                        "cid": channel_id,
+                        "sender_did": principal.department_id or UUID("00000000-0000-0000-0000-000000000000"),
+                    },
+                ).scalars().all()
+                alert_scope = "targeted"
+
+            if recipient_depts:
+                self._enroll_department_profiles(conn, channel_id=channel_id, department_ids=list(recipient_depts))
+                sender_label = principal.department_name or principal.full_name or "Department Dispatch"
+                preview = clean_body if len(clean_body) <= 180 else f"{clean_body[:177]}..."
+                for rdept in recipient_depts:
+                    self._insert_notification(
+                        conn,
+                        recipient_dept_id=rdept,
+                        alert_scope=alert_scope,
+                        notification_type="interdepartmental_message",
+                        severity="info",
+                        title=f"Message from {sender_label}",
+                        body=f"[{ch['name']}] {principal.full_name}: {preview}",
+                        entity_type="communication_channel",
+                        entity_id=channel_id,
+                        reason=f"Interdepartmental communication in {ch['name']}",
+                        triggered_by_dept_id=principal.department_id,
+                        dedup_key=f"msg:{msg_id}:{rdept}",
+                    )
 
         return EnrichedMessageResponse(
             id=msg_id,
@@ -2211,7 +2567,7 @@ class Phase4OperationsService:
                 text(
                     """
                     INSERT INTO public.channel_memberships (channel_id, profile_id, department_id, member_role, last_read_at)
-                    VALUES (:cid, :pid, :did, 'member', :now_ts)
+                    VALUES (:cid, :pid, :did, CAST('member' AS public.channel_member_role), :now_ts)
                     ON CONFLICT (channel_id, profile_id) DO UPDATE SET last_read_at = :now_ts
                     """
                 ),

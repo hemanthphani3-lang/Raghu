@@ -10,6 +10,7 @@ import type {
   DepartmentCreateRequest,
   DepartmentListResponse,
   DepartmentUpdateRequest,
+  DepartmentalMapLayersResponse,
   DeveloperSimulationResponse,
   GeospatialAnalyticsSummaryResponse,
   HazardType,
@@ -189,6 +190,19 @@ export class DeveloperPortalApi {
     const { data } = await this.http.patch<DepartmentAdminDetailResponse>(
       `/api/v1/departments/${departmentId}`,
       payload,
+    );
+    return data;
+  }
+
+  async getDeveloperMapLayers(params?: {
+    department_id?: string;
+    hazard_type?: string;
+    severity?: string;
+    status_filter?: string;
+  }): Promise<DepartmentalMapLayersResponse> {
+    const { data } = await this.http.get<DepartmentalMapLayersResponse>(
+      "/api/v1/map/developer/layers",
+      { params },
     );
     return data;
   }

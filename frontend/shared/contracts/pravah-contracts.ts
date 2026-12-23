@@ -1341,6 +1341,8 @@ export interface ChannelOverviewResponse {
   channel_type: ChannelType;
   incident_id: UUID | null;
   mission_id: UUID | null;
+  peer_department_id?: UUID | null;
+  participant_department_ids?: UUID[];
   unread_count: number;
   last_message_preview: string | null;
   last_message_at: UTCDatetime | null;

@@ -331,8 +331,14 @@ def test_map_and_gps_endpoints_enforce_role_isolation_and_cross_dept_rejection(
         assert client.get("/api/v1/map/departmental/context").status_code == 403
         assert client.get("/api/v1/map/rescue/context").status_code == 403
 
+        # Verify departmental & rescue roles remain forbidden from cross-department developer map layers
+        current["principal"] = police_principal
+        assert client.get("/api/v1/map/developer/layers").status_code == 403
+        current["principal"] = rescuer_principal
+        assert client.get("/api/v1/map/developer/layers").status_code == 403
 
-def test_civilian_and_developer_apps_contain_zero_interactive_map_dependencies_or_components() -> None:
+
+def test_civilian_app_contains_zero_interactive_map_dependencies_or_components() -> None:
     repo_root = Path(__file__).resolve().parents[2]
     civ_pubspec = (repo_root / "frontend" / "civilian-app" / "pubspec.yaml").read_text(encoding="utf-8")
     assert "maplibre" not in civ_pubspec.lower()
@@ -342,10 +348,3 @@ def test_civilian_and_developer_apps_contain_zero_interactive_map_dependencies_o
         content = dart_file.read_text(encoding="utf-8")
         assert "package:maplibre" not in content.lower()
         assert "maplibre_gl" not in content.lower()
-
-    dev_pkg = (repo_root / "frontend" / "developer-portal" / "package.json").read_text(encoding="utf-8")
-    assert "maplibre" not in dev_pkg.lower()
-    for ts_file in (repo_root / "frontend" / "developer-portal" / "src").rglob("*"):
-        if ts_file.is_file() and ts_file.suffix in {".ts", ".tsx"} and "__tests__" not in ts_file.parts:
-            text_content = ts_file.read_text(encoding="utf-8")
-            assert "maplibre" not in text_content.lower(), f"Unexpected maplibre ref in {ts_file}"

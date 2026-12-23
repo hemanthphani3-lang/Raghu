@@ -13,6 +13,7 @@ import { PendingAnalyticalNotice } from "@/components/PendingAnalyticalNotice";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useDevAuth } from "@/features/auth/AuthContext";
+import { DeveloperMapSection } from "./DeveloperMapSection";
 import { formatUtcTimestamp } from "@shared/utils/error-parser";
 
 export function IncidentIntelligenceSection() {
@@ -148,11 +149,13 @@ export function GeospatialAnalyticsSection() {
   return (
     <div className="space-y-4">
       <div>
-        <h2 className="text-xl font-bold tracking-tight text-slate-900">Geospatial Analytics</h2>
+        <h2 className="text-xl font-bold tracking-tight text-slate-900">Geospatial Analytics &amp; Cross-Department GIS</h2>
         <p className="text-sm text-slate-600">
-          Non-map geospatial aggregate statistics across Visakhapatnam (Amendment A03: zero interactive GIS maps or citizen GPS coordinates exposed).
+          Citywide MapLibre GIS monitoring across all active departments for operational incidents, resources, and rescue team snapshots without exposing citizen PII or private media.
         </p>
       </div>
+
+      <DeveloperMapSection />
 
       <Card>
         <CardHeader>
@@ -161,7 +164,7 @@ export function GeospatialAnalyticsSection() {
             Geospatial Aggregate Summary
           </CardTitle>
           <CardDescription>
-            Aggregate statistics only (Amendment A03). Interactive GIS maps and sensitive live location coordinates remain restricted to Departmental and Rescue apps.
+            Spatial telemetry summary and RBAC boundary posture across all active departments. Citizen private identifiers and civilian photos remain blocked.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3 text-xs">
@@ -173,13 +176,13 @@ export function GeospatialAnalyticsSection() {
               </div>
             </div>
             <div className="rounded-md border border-slate-200 bg-slate-50 p-3">
-              <div className="font-semibold text-slate-900">Interactive Map Access</div>
+              <div className="font-semibold text-slate-900">Cross-Dept GIS Scope</div>
               <div className="font-mono text-slate-600">
-                {summaryQuery.data?.interactive_map_permitted === false ? "Disabled (Aggregate Only)" : "Restricted"}
+                Cross-Department Monitoring (MapLibre GL)
               </div>
             </div>
             <div className="rounded-md border border-slate-200 bg-slate-50 p-3">
-              <div className="font-semibold text-slate-900">Live Unit/Citizen GPS Rows</div>
+              <div className="font-semibold text-slate-900">Citizen PII &amp; Media</div>
               <div className="font-mono text-slate-600">
                 {summaryQuery.data?.live_location_records_exposed === false ? "0 Exposed (RLS Enforced)" : "Restricted"}
               </div>

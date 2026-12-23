@@ -11,7 +11,6 @@ import {
   UserCheck,
   Users,
 } from "lucide-react";
-import { PendingModuleNotice } from "@/components/PendingModuleNotice";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -657,53 +656,10 @@ export function IncidentManagementSection() {
   );
 }
 
-export function ResourceManagementSection() {
-  const { authContext } = useAuth();
-  return (
-    <div className="space-y-4">
-      <div>
-        <h2 className="text-xl font-bold tracking-tight text-slate-900">Resource Management</h2>
-        <p className="text-sm text-slate-600">
-          Fleet, capability tags, and availability ledger scoped strictly to{" "}
-          <strong>{authContext?.department_name}</strong>.
-        </p>
-      </div>
-      <PendingModuleNotice
-        moduleName="Departmental Inventory & Transactional Availability Ledger"
-        summary="Live resource reservations, status updates, and cross-department transfer approvals belong to Phase 3 & Phase 4."
-        preparedCapabilities={[
-          "RLS enforces own-department write isolation on public.resources",
-          "Capability tagging and soft/committed reservation tokens modeled in DB",
-          "Interdepartmental & external resource request schemas ready",
-        ]}
-        upcomingLibraries={["TanStack Table", "Zustand", "Zod"]}
-      />
-    </div>
-  );
-}
-
-export function AllocationCentreSection() {
-  return (
-    <div className="space-y-4">
-      <div>
-        <h2 className="text-xl font-bold tracking-tight text-slate-900">Allocation Centre</h2>
-        <p className="text-sm text-slate-600">
-          Constraint-based CP-SAT dispatch plans and before-versus-after impact review.
-        </p>
-      </div>
-      <PendingModuleNotice
-        moduleName="MCDA Urgency & OR-Tools CP-SAT Allocation Plans"
-        summary="Optimization solver runs, versioned plan diffs, and deployment authorization belong to Phase 3."
-        preparedCapabilities={[
-          "Phase 3 incident contracts exposed cleanly via GET /api/v1/incidents/{id}/phase3-contract",
-          "Urgency configurations and MCDA factor breakdown schemas aligned",
-          "Realtime publication registered for allocation_plans",
-        ]}
-        upcomingLibraries={["Recharts", "TanStack Table"]}
-      />
-    </div>
-  );
-}
+export {
+  AllocationCentreSection,
+  ResourceManagementSection,
+} from "./PhaseThreeSections";
 
 export {
   CommunicationSection,

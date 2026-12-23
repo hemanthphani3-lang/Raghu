@@ -204,6 +204,28 @@ def get_departmental_map_layers(
 
 
 @router.get(
+    "/map/developer/layers",
+    response_model=DepartmentalMapLayersResponse,
+    summary="Cross-department interactive MapLibre GIS monitoring layers (developer/system_admin only)",
+)
+def get_developer_map_layers(
+    department_id: UUID | None = Query(default=None),
+    hazard_type: str | None = Query(default=None),
+    severity: str | None = Query(default=None),
+    status_filter: str | None = Query(default=None),
+    principal: AuthenticatedPrincipal = Depends(require_capability("analytics:read_geospatial_aggregates")),
+    phase4_service: Phase4OperationsService = Depends(get_phase4_operations_service),
+) -> DepartmentalMapLayersResponse:
+    return phase4_service.list_developer_map_layers(
+        principal=principal,
+        department_id=department_id,
+        hazard_type=hazard_type,
+        severity=severity,
+        status_filter=status_filter,
+    )
+
+
+@router.get(
     "/map/rescue/missions/{mission_id}",
     response_model=RescueMissionMapResponse,
     summary="Mission-scoped MapLibre GIS route & live team tracking payload for rescue app",

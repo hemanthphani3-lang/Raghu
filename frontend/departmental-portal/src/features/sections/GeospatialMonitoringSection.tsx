@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { Compass, Filter, Layers, MapPin, Navigation, RefreshCw, Truck } from "lucide-react";
+import { Compass, Filter, Layers, Maximize2, MapPin, Navigation, RefreshCw, Truck } from "lucide-react";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -27,6 +27,7 @@ const HAZARD_FILTERS: Array<{ value: "" | HazardType; label: string }> = [
   { value: "medical_emergency", label: "Medical" },
   { value: "power_outage", label: "APEPDCL / Power" },
   { value: "flood", label: "Flood" },
+  { value: "marine_coastal", label: "Coastal / Marine" },
   { value: "other", label: "Unidentified / Other" },
 ];
 
@@ -55,6 +56,14 @@ function markerColorForResourceStatus(status: string): string {
   return "#64748b";
 }
 
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
 export function GeospatialMonitoringSection() {
   const { authContext, api } = useAuth();
   const queryClient = useQueryClient();
@@ -69,10 +78,14 @@ export function GeospatialMonitoringSection() {
   const [corrReason, setCorrReason] = useState("Departmental GIS map pin adjustment");
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
+  const [fallbackMode, setFallbackMode] = useState<string | null>(null);
+  const [fallbackZoom, setFallbackZoom] = useState(1);
 
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
+  const styleReadyRef = useRef(false);
   const markersRef = useRef<maplibregl.Marker[]>([]);
+  const didInitialFitRef = useRef(false);
 
   const layersQuery = useQuery({
     queryKey: [
@@ -105,12 +118,37 @@ export function GeospatialMonitoringSection() {
     }
   }, [selectedIncident?.incident_id]);
 
-  // Initialize MapLibre GL map once using free OpenStreetMap raster tiles
+  const fitMapToAllFeatures = useCallback(() => {
+    const map = mapRef.current;
+    if (!map || !layers) return;
+    const coords: Array<[number, number]> = [
+      ...layers.incidents.map((i) => [i.location.longitude, i.location.latitude] as [number, number]),
+      ...layers.resources.map((r) => [r.location.longitude, r.location.latitude] as [number, number]),
+      ...layers.rescue_teams.map((t) => [t.location.longitude, t.location.latitude] as [number, number]),
+    ];
+    if (coords.length === 0) {
+      map.flyTo({
+        center: [layers.viewport_center.longitude, layers.viewport_center.latitude],
+        zoom: 12,
+      });
+      return;
+    }
+    if (coords.length === 1) {
+      map.flyTo({ center: coords[0], zoom: 13.5 });
+      return;
+    }
+    const bounds = new maplibregl.LngLatBounds(coords[0], coords[0]);
+    for (const c of coords.slice(1)) bounds.extend(c);
+    map.fitBounds(bounds, { padding: 55, maxZoom: 14, duration: 500 });
+  }, [layers]);
+
+  // Initialize MapLibre GL map once using OpenStreetMap raster tiles + ResizeObserver + WebGL fallback
   useEffect(() => {
     if (!mapContainerRef.current || mapRef.current) {
       return;
     }
     let map: maplibregl.Map;
+    styleReadyRef.current = false;
     try {
       map = new maplibregl.Map({
         container: mapContainerRef.current,
@@ -119,7 +157,11 @@ export function GeospatialMonitoringSection() {
           sources: {
             "osm-tiles": {
               type: "raster",
-              tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
+              tiles: [
+                "https://a.tile.openstreetmap.org/{z}/{x}/{y}.png",
+                "https://b.tile.openstreetmap.org/{z}/{x}/{y}.png",
+                "https://c.tile.openstreetmap.org/{z}/{x}/{y}.png",
+              ],
               tileSize: 256,
               attribution: "© OpenStreetMap contributors",
             },
@@ -134,7 +176,7 @@ export function GeospatialMonitoringSection() {
             },
           ],
         },
-        center: [83.301284, 17.721512], // Visakhapatnam fallback until layer viewport arrives
+        center: [83.301284, 17.721512],
         zoom: 11.5,
         attributionControl: false,
       });
@@ -148,58 +190,83 @@ export function GeospatialMonitoringSection() {
       );
 
       map.on("load", () => {
-        map.addSource("pravah-routes", {
-          type: "geojson",
-          data: { type: "FeatureCollection", features: [] },
-        });
-        map.addLayer({
-          id: "pravah-routes-line",
-          type: "line",
-          source: "pravah-routes",
-          layout: { "line-join": "round", "line-cap": "round" },
-          paint: {
-            "line-color": [
-              "match",
-              ["get", "route_source"],
-              "osrm_live",
-              "#2563eb",
-              "#d97706",
-            ],
-            "line-width": 4,
-            "line-opacity": 0.85,
-          },
-        });
+        styleReadyRef.current = true;
+        if (!map.getSource("pravah-routes")) {
+          map.addSource("pravah-routes", {
+            type: "geojson",
+            data: { type: "FeatureCollection", features: [] },
+          });
+          map.addLayer({
+            id: "pravah-routes-line",
+            type: "line",
+            source: "pravah-routes",
+            layout: { "line-join": "round", "line-cap": "round" },
+            paint: {
+              "line-color": [
+                "match",
+                ["get", "route_source"],
+                "osrm_live",
+                "#2563eb",
+                "#d97706",
+              ],
+              "line-width": 4,
+              "line-opacity": 0.85,
+            },
+          });
+        }
+        map.resize();
+      });
+
+      map.on("error", (ev) => {
+        const msg = ev?.error?.message || "";
+        if (/webgl|gpu|context/i.test(msg)) {
+          setFallbackMode(`Interactive Geo-Canvas Fallback (${msg})`);
+        }
       });
     } catch (err) {
-      setActionError(
-        err instanceof Error ? `Map canvas fallback: ${err.message}` : "WebGL2 map initialization unavailable.",
+      setFallbackMode(
+        err instanceof Error
+          ? `Interactive Geo-Canvas Fallback (${err.message})`
+          : "Interactive Geo-Canvas Fallback (WebGL2 unavailable)",
       );
       return;
     }
 
     mapRef.current = map;
+    const ro =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => map.resize())
+        : null;
+    if (ro && mapContainerRef.current) ro.observe(mapContainerRef.current);
+
     return () => {
+      ro?.disconnect();
       markersRef.current.forEach((m) => m.remove());
       markersRef.current = [];
+      styleReadyRef.current = false;
+      didInitialFitRef.current = false;
       map.remove();
       mapRef.current = null;
     };
   }, []);
 
-  // Sync GeoJSON OSRM routes & interactive HTML markers whenever layer data updates
+  // Sync OSRM GeoJSON route lines and interactive MapLibre markers whenever layers update
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !layers) {
       return;
     }
 
-    // Update OSRM GeoJSON route layer
-    const updateRouteSource = () => {
+    const syncRouteSource = () => {
       const src = map.getSource("pravah-routes") as maplibregl.GeoJSONSource | undefined;
       if (!src) return;
       const features = showRoutes
         ? layers.routes
-            .filter((r) => r.route_geometry && Array.isArray((r.route_geometry as { coordinates?: unknown }).coordinates))
+            .filter(
+              (r) =>
+                r.route_geometry &&
+                Array.isArray((r.route_geometry as { coordinates?: unknown }).coordinates),
+            )
             .map((r) => ({
               type: "Feature" as const,
               properties: {
@@ -213,13 +280,17 @@ export function GeospatialMonitoringSection() {
       src.setData({ type: "FeatureCollection", features });
     };
 
-    if (map.isStyleLoaded()) {
-      updateRouteSource();
+    if (styleReadyRef.current && map.getSource("pravah-routes")) {
+      syncRouteSource();
     } else {
-      map.once("load", updateRouteSource);
+      map.once("load", syncRouteSource);
     }
 
-    // Refresh markers
+    if (!didInitialFitRef.current) {
+      didInitialFitRef.current = true;
+      fitMapToAllFeatures();
+    }
+
     markersRef.current.forEach((m) => m.remove());
     markersRef.current = [];
 
@@ -227,12 +298,13 @@ export function GeospatialMonitoringSection() {
       const el = document.createElement("button");
       el.type = "button";
       el.title = `${inc.incident_code} (${inc.severity_level})`;
-      el.style.width = "18px";
-      el.style.height = "18px";
+      el.style.width = "20px";
+      el.style.height = "20px";
       el.style.borderRadius = "9999px";
       el.style.border = "2px solid #ffffff";
-      el.style.boxShadow = "0 1px 4px rgba(0,0,0,0.45)";
+      el.style.boxShadow = "0 2px 6px rgba(0,0,0,0.45)";
       el.style.cursor = "pointer";
+      el.style.padding = "0";
       el.style.backgroundColor = markerColorForSeverity(inc.severity_level, inc.urgency_score);
       el.addEventListener("click", () => {
         setSelected({ kind: "incident", data: inc });
@@ -243,7 +315,7 @@ export function GeospatialMonitoringSection() {
         .setLngLat([inc.location.longitude, inc.location.latitude])
         .setPopup(
           new maplibregl.Popup({ offset: 14 }).setHTML(
-            `<div style="font-size:12px;"><strong>${inc.incident_code}</strong><br/>${inc.title}<br/>Urgency: ${inc.urgency_score?.toFixed(1) ?? "Pending"} | Reports: ${inc.report_count}</div>`,
+            `<div style="font-size:12px;"><strong>${escapeHtml(inc.incident_code)}</strong><br/>${escapeHtml(inc.title)}<br/>Urgency: ${inc.urgency_score?.toFixed(1) ?? "Pending"} | Reports: ${inc.report_count}</div>`,
           ),
         )
         .addTo(map);
@@ -260,13 +332,14 @@ export function GeospatialMonitoringSection() {
       el.style.border = "2px solid #ffffff";
       el.style.boxShadow = "0 1px 3px rgba(0,0,0,0.4)";
       el.style.cursor = "pointer";
+      el.style.padding = "0";
       el.style.backgroundColor = markerColorForResourceStatus(res.status);
       el.addEventListener("click", () => setSelected({ kind: "resource", data: res }));
       const marker = new maplibregl.Marker({ element: el })
         .setLngLat([res.location.longitude, res.location.latitude])
         .setPopup(
           new maplibregl.Popup({ offset: 12 }).setHTML(
-            `<div style="font-size:12px;"><strong>${res.resource_code}</strong> (${res.owner_department_code})<br/>${res.name}<br/>Status: ${res.status} (${res.available_quantity}/${res.total_quantity})</div>`,
+            `<div style="font-size:12px;"><strong>${escapeHtml(res.resource_code)}</strong> (${escapeHtml(res.owner_department_code)})<br/>${escapeHtml(res.name)}<br/>Status: ${escapeHtml(res.status)} (${res.available_quantity}/${res.total_quantity})</div>`,
           ),
         )
         .addTo(map);
@@ -283,18 +356,19 @@ export function GeospatialMonitoringSection() {
       el.style.border = `3px solid ${team.is_stale ? "#f59e0b" : "#10b981"}`;
       el.style.backgroundColor = "#0f172a";
       el.style.cursor = "pointer";
+      el.style.padding = "0";
       el.addEventListener("click", () => setSelected({ kind: "team", data: team }));
       const marker = new maplibregl.Marker({ element: el })
         .setLngLat([team.location.longitude, team.location.latitude])
         .setPopup(
           new maplibregl.Popup({ offset: 14 }).setHTML(
-            `<div style="font-size:12px;"><strong>${team.team_code ?? "Rescue Unit"}</strong><br/>${team.team_name ?? ""}<br/>Age: ${team.age_seconds}s (${team.is_stale ? "STALE" : "LIVE"})</div>`,
+            `<div style="font-size:12px;"><strong>${escapeHtml(team.team_code ?? "Rescue Unit")}</strong><br/>${escapeHtml(team.team_name ?? "")}<br/>Age: ${team.age_seconds}s (${team.is_stale ? "STALE" : "LIVE"})</div>`,
           ),
         )
         .addTo(map);
       markersRef.current.push(marker);
     }
-  }, [layers, showRoutes]);
+  }, [layers, showRoutes, fitMapToAllFeatures]);
 
   const correctCoordMut = useMutation({
     mutationFn: () => {
@@ -333,6 +407,31 @@ export function GeospatialMonitoringSection() {
     });
   };
 
+  // Interactive Geo-Canvas bounds helper (used if WebGL2 fails)
+  const fallbackProjection = useMemo(() => {
+    if (!layers) return null;
+    const allPts = [
+      layers.viewport_center,
+      ...layers.incidents.map((i) => i.location),
+      ...layers.resources.map((r) => r.location),
+      ...layers.rescue_teams.map((t) => t.location),
+    ];
+    const lats = allPts.map((p) => p.latitude);
+    const lons = allPts.map((p) => p.longitude);
+    const minLat = Math.min(...lats) - 0.015;
+    const maxLat = Math.max(...lats) + 0.015;
+    const minLon = Math.min(...lons) - 0.015;
+    const maxLon = Math.max(...lons) + 0.015;
+    const spanLat = Math.max(0.02, maxLat - minLat);
+    const spanLon = Math.max(0.02, maxLon - minLon);
+    return {
+      toXY: (lat: number, lon: number) => ({
+        x: ((lon - minLon) / spanLon) * 800,
+        y: (1 - (lat - minLat) / spanLat) * 480,
+      }),
+    };
+  }, [layers]);
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -346,9 +445,13 @@ export function GeospatialMonitoringSection() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Button variant="outline" size="sm" onClick={fitMapToAllFeatures}>
+            <Maximize2 className="mr-1.5 h-3.5 w-3.5" />
+            Fit Markers
+          </Button>
           <Button variant="outline" size="sm" onClick={focusVisakhapatnam}>
             <Compass className="mr-1.5 h-3.5 w-3.5" />
-            Center City
+            Center HQ
           </Button>
           <Button variant="outline" size="sm" onClick={() => layersQuery.refetch()}>
             <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
@@ -359,65 +462,84 @@ export function GeospatialMonitoringSection() {
 
       {actionError && <Alert variant="destructive">{actionError}</Alert>}
       {actionMsg && <Alert variant="success">{actionMsg}</Alert>}
+      {layersQuery.isError && (
+        <Alert variant="destructive">
+          Failed to load GIS layers: {normalizeApiError(layersQuery.error).message}
+        </Alert>
+      )}
 
-      {/* Filter Bar */}
+      {/* Filter Bar & Urgency Legend */}
       <Card>
-        <CardContent className="flex flex-wrap items-end gap-3 pt-4 text-xs">
-          <div className="min-w-[160px]">
-            <Label>Hazard Filter</Label>
-            <select
-              className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5"
-              value={hazardFilter}
-              onChange={(e) => setHazardFilter(e.target.value)}
-            >
-              {HAZARD_FILTERS.map((h) => (
-                <option key={h.value} value={h.value}>
-                  {h.label}
-                </option>
-              ))}
-            </select>
+        <CardContent className="space-y-3 pt-4 text-xs">
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="min-w-[160px]">
+              <Label>Hazard Filter</Label>
+              <select
+                className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5"
+                value={hazardFilter}
+                onChange={(e) => setHazardFilter(e.target.value)}
+              >
+                {HAZARD_FILTERS.map((h) => (
+                  <option key={h.value} value={h.value}>
+                    {h.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="min-w-[140px]">
+              <Label>Severity</Label>
+              <select
+                className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5"
+                value={severityFilter}
+                onChange={(e) => setSeverityFilter(e.target.value)}
+              >
+                <option value="">All Severities</option>
+                <option value="critical">Critical / Extreme</option>
+                <option value="high">High</option>
+                <option value="moderate">Moderate</option>
+                <option value="low">Low</option>
+              </select>
+            </div>
+            <div className="min-w-[140px]">
+              <Label>Incident Status</Label>
+              <select
+                className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5"
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+              >
+                <option value="">All Active</option>
+                <option value="awaiting_claim">Awaiting Claim</option>
+                <option value="claimed">Claimed</option>
+                <option value="dispatching">Dispatching</option>
+                <option value="active">Active</option>
+                <option value="resolved">Resolved</option>
+              </select>
+            </div>
+            <label className="flex items-center gap-1.5 pb-1.5 font-medium text-slate-700">
+              <input
+                type="checkbox"
+                checked={showRoutes}
+                onChange={(e) => setShowRoutes(e.target.checked)}
+              />
+              Show OSRM Routes ({layers?.routes.length ?? 0})
+            </label>
+            <div className="ml-auto flex flex-wrap gap-2 pb-1 text-[11px]">
+              <Badge variant="critical">Incidents: {layers?.incidents.length ?? 0}</Badge>
+              <Badge variant="success">Resources: {layers?.resources.length ?? 0}</Badge>
+              <Badge variant="operational">Rescue Units: {layers?.rescue_teams.length ?? 0}</Badge>
+            </div>
           </div>
-          <div className="min-w-[140px]">
-            <Label>Severity</Label>
-            <select
-              className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5"
-              value={severityFilter}
-              onChange={(e) => setSeverityFilter(e.target.value)}
-            >
-              <option value="">All Severities</option>
-              <option value="critical">Critical / Extreme</option>
-              <option value="high">High</option>
-              <option value="moderate">Moderate</option>
-              <option value="low">Low</option>
-            </select>
-          </div>
-          <div className="min-w-[140px]">
-            <Label>Incident Status</Label>
-            <select
-              className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5"
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-            >
-              <option value="">All Active</option>
-              <option value="awaiting_claim">Awaiting Claim</option>
-              <option value="claimed">Claimed</option>
-              <option value="dispatching">Dispatching</option>
-              <option value="active">Active</option>
-              <option value="resolved">Resolved</option>
-            </select>
-          </div>
-          <label className="flex items-center gap-1.5 pb-1.5 font-medium text-slate-700">
-            <input
-              type="checkbox"
-              checked={showRoutes}
-              onChange={(e) => setShowRoutes(e.target.checked)}
-            />
-            Show OSRM Routes ({layers?.routes.length ?? 0})
-          </label>
-          <div className="ml-auto flex flex-wrap gap-2 pb-1 text-[11px]">
-            <Badge variant="critical">Incidents: {layers?.incidents.length ?? 0}</Badge>
-            <Badge variant="success">Resources: {layers?.resources.length ?? 0}</Badge>
-            <Badge variant="operational">Live Rescue Units: {layers?.rescue_teams.length ?? 0}</Badge>
+
+          <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-2 text-[11px] text-slate-600">
+            <span className="font-semibold text-slate-700">Urgency Legend:</span>
+            <span className="flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-full bg-red-600" /> Critical (&ge;75)</span>
+            <span className="flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-full bg-orange-600" /> High (50-74)</span>
+            <span className="flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-full bg-amber-600" /> Moderate (25-49)</span>
+            <span className="flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-full bg-blue-600" /> Low (&lt;25)</span>
+            <span className="mx-1 text-slate-300">|</span>
+            <span className="flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-sm bg-emerald-600" /> Available Resource</span>
+            <span className="flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-sm bg-violet-600" /> Deployed Resource</span>
+            <span className="flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-full border-2 border-emerald-500 bg-slate-900" /> Live Team GPS</span>
           </div>
         </CardContent>
       </Card>
@@ -426,19 +548,100 @@ export function GeospatialMonitoringSection() {
         {/* Interactive Map Canvas */}
         <Card className="lg:col-span-8">
           <CardHeader className="pb-2">
-            <CardTitle className="flex items-center gap-2 text-base">
-              <Layers className="h-4 w-4 text-blue-600" />
-              Operational Vector/Raster Map ({layers?.tile_attribution ?? "© OpenStreetMap contributors"})
+            <CardTitle className="flex items-center justify-between gap-2 text-base">
+              <span className="flex items-center gap-2">
+                <Layers className="h-4 w-4 text-blue-600" />
+                Operational Map ({layers?.tile_attribution ?? "© OpenStreetMap contributors"})
+              </span>
+              {fallbackMode && (
+                <div className="flex items-center gap-1 text-xs">
+                  <Button size="sm" variant="outline" onClick={() => setFallbackZoom((z) => Math.min(3, z + 0.25))}>+</Button>
+                  <Button size="sm" variant="outline" onClick={() => setFallbackZoom((z) => Math.max(0.75, z - 0.25))}>-</Button>
+                </div>
+              )}
             </CardTitle>
-            <CardDescription className="text-xs">
-              Circles = Incidents (red/orange by urgency) · Squares = Resources (green=available, amber=reserved, purple=deployed) · Rings = Rescue GPS (emerald=live, amber=stale &gt;5m).
-            </CardDescription>
+            {fallbackMode && (
+              <CardDescription className="text-xs text-amber-700">{fallbackMode}</CardDescription>
+            )}
           </CardHeader>
           <CardContent>
-            <div
-              ref={mapContainerRef}
-              className="h-[520px] w-full rounded-md border border-slate-200 bg-slate-100"
-            />
+            {!fallbackMode ? (
+              <div
+                ref={mapContainerRef}
+                className="h-[520px] w-full rounded-md border border-slate-200 bg-slate-100"
+              />
+            ) : (
+              <div className="h-[520px] w-full overflow-hidden rounded-md border border-slate-200 bg-slate-900">
+                {fallbackProjection && layers && (
+                  <svg
+                    viewBox={`0 0 800 480`}
+                    className="h-full w-full"
+                    style={{ transform: `scale(${fallbackZoom})`, transformOrigin: "center" }}
+                  >
+                    <rect width="800" height="480" fill="#0f172a" />
+                    {layers.resources.map((r) => {
+                      const { x, y } = fallbackProjection.toXY(r.location.latitude, r.location.longitude);
+                      return (
+                        <rect
+                          key={r.resource_id}
+                          x={x - 5}
+                          y={y - 5}
+                          width="10"
+                          height="10"
+                          fill={markerColorForResourceStatus(r.status)}
+                          stroke="#fff"
+                          strokeWidth="1.5"
+                          className="cursor-pointer"
+                          onClick={() => setSelected({ kind: "resource", data: r })}
+                        />
+                      );
+                    })}
+                    {layers.incidents.map((inc) => {
+                      const { x, y } = fallbackProjection.toXY(inc.location.latitude, inc.location.longitude);
+                      return (
+                        <g
+                          key={inc.incident_id}
+                          className="cursor-pointer"
+                          onClick={() => {
+                            setSelected({ kind: "incident", data: inc });
+                            setCorrLat(inc.location.latitude.toFixed(6));
+                            setCorrLon(inc.location.longitude.toFixed(6));
+                          }}
+                        >
+                          <circle
+                            cx={x}
+                            cy={y}
+                            r="8"
+                            fill={markerColorForSeverity(inc.severity_level, inc.urgency_score)}
+                            stroke="#fff"
+                            strokeWidth="2"
+                          />
+                          <text x={x + 10} y={y + 4} fill="#e2e8f0" fontSize="10">
+                            {inc.incident_code}
+                          </text>
+                        </g>
+                      );
+                    })}
+                    {layers.rescue_teams.map((tm) => {
+                      const { x, y } = fallbackProjection.toXY(tm.location.latitude, tm.location.longitude);
+                      return (
+                        <circle
+                          key={tm.rescue_team_id}
+                          cx={x}
+                          cy={y}
+                          r="7"
+                          fill="#0f172a"
+                          stroke={tm.is_stale ? "#f59e0b" : "#10b981"}
+                          strokeWidth="3"
+                          className="cursor-pointer"
+                          onClick={() => setSelected({ kind: "team", data: tm })}
+                        />
+                      );
+                    })}
+                  </svg>
+                )}
+              </div>
+            )}
           </CardContent>
         </Card>
 

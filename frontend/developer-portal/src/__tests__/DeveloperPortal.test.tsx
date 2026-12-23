@@ -51,6 +51,15 @@ vi.mock("@/features/auth/AuthContext", () => ({
         items: [],
         pagination: { total: 5, limit: 100, offset: 0 },
       }),
+      getDeveloperMapLayers: async () => ({
+        department_code: "ALL_ACTIVE",
+        tile_attribution: "© OpenStreetMap contributors",
+        viewport_center: { latitude: 17.721512, longitude: 83.301284 },
+        incidents: [],
+        resources: [],
+        rescue_teams: [],
+        routes: [],
+      }),
       getPhase2AnalyticsSummary: async () => ({
         total_reports_received: 5,
         unique_incidents_created: 3,
@@ -407,7 +416,7 @@ describe("PRAVAH Developer Monitoring Portal", () => {
     expect(screen.queryByText(/MapLibre/i)).not.toBeInTheDocument();
   });
 
-  it("rejects unauthorized non-developer roles and excludes interactive maps from GeospatialAnalyticsSection", async () => {
+  it("rejects unauthorized non-developer roles and renders cross-department GIS map in GeospatialAnalyticsSection", async () => {
     const { hasGeospatialAggregateAccess } = await import("@shared/utils/error-parser");
     const { GeospatialAnalyticsSection } = await import("@/features/sections/PendingAnalyticsSections");
     const officer = makeRoleAuth("department_officer", "department");
@@ -430,9 +439,9 @@ describe("PRAVAH Developer Monitoring Portal", () => {
         <GeospatialAnalyticsSection />
       </QueryClientProvider>,
     );
-    expect(await screen.findByText(/Disabled \(Aggregate Only\)/i)).toBeInTheDocument();
-    expect(screen.getByText(/0 Exposed \(RLS Enforced\)/i)).toBeInTheDocument();
-    expect(screen.queryByText(/MapLibre/i)).not.toBeInTheDocument();
+    expect(await screen.findByText(/Cross-Department Citywide Operations Map/i)).toBeInTheDocument();
+    expect(await screen.findByText(/0 Exposed \(RLS Enforced\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Cross-Department Monitoring \(MapLibre GL\)/i)).toBeInTheDocument();
   });
 
   it("renders Phase 3 UrgencyAnalysisSection weight simulator with zero-weight guard and isolated simulation", async () => {

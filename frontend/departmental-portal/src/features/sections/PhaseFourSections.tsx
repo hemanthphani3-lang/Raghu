@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Archive,
+  Bell,
+  Building2,
   CheckCircle2,
   Lock,
   MessageSquare,
@@ -21,7 +23,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAuth } from "@/features/auth/AuthContext";
 import { getSupabaseClient } from "@/services/supabaseClient";
-import type { ChannelType, MessageType, Phase4MissionSummaryResponse } from "@shared/contracts/pravah-contracts";
+import type {
+  ChannelOverviewResponse,
+  ChannelType,
+  DepartmentRecord,
+  MessageType,
+  Phase4MissionSummaryResponse,
+} from "@shared/contracts/pravah-contracts";
 import { formatUtcTimestamp, normalizeApiError } from "@shared/utils/error-parser";
 
 function missionBadgeVariant(
@@ -378,27 +386,34 @@ export function RescueTeamTrackingSection() {
 }
 
 export function CommunicationSection() {
-  const { authContext, api } = useAuth();
+  const { authContext, accessToken, api } = useAuth();
   const queryClient = useQueryClient();
 
   const [selectedChannelId, setSelectedChannelId] = useState<string | null>(null);
   const [messageBody, setMessageBody] = useState("");
   const [messageType, setMessageType] = useState<MessageType>("text");
-  const [newChannelType, setNewChannelType] = useState<ChannelType>("interdepartmental");
-  const [newChannelIncidentId, setNewChannelIncidentId] = useState("");
-  const [newChannelTargetDeptId, setNewChannelTargetDeptId] = useState("");
-  const [newChannelName, setNewChannelName] = useState("");
+  const [newIncidentId, setNewIncidentId] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
+  const [realtimeConnState, setRealtimeConnState] = useState<"connecting" | "subscribed" | "fallback">(
+    "connecting",
+  );
+  const [incomingAlert, setIncomingAlert] = useState<{
+    channelId: string;
+    label: string;
+    preview: string;
+  } | null>(null);
+  const feedEndRef = useRef<HTMLDivElement | null>(null);
 
   const channelsQuery = useQuery({
     queryKey: ["dept-comm-channels", authContext?.department_id],
     queryFn: () => api.listChannels(),
-    refetchInterval: 10000,
+    refetchInterval: 8000,
   });
 
   const deptsQuery = useQuery({
     queryKey: ["dept-active-list"],
     queryFn: () => api.listActiveDepartments(),
+    refetchInterval: 30000,
   });
 
   const inboxQuery = useQuery({
@@ -407,19 +422,50 @@ export function CommunicationSection() {
   });
 
   const channels = channelsQuery.data ?? [];
+  const otherDepartments = useMemo(
+    () =>
+      (deptsQuery.data?.items ?? [])
+        .filter((d) => d.is_active && d.id !== authContext?.department_id)
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [deptsQuery.data?.items, authContext?.department_id],
+  );
+
+  const findDirectChannelForDepartment = (dept: DepartmentRecord): ChannelOverviewResponse | undefined => {
+    const myDeptId = authContext?.department_id;
+    if (!myDeptId) return undefined;
+    const pair = [myDeptId.toLowerCase(), dept.id.toLowerCase()].sort();
+    const expectedCode = `DEPT-DM-${pair[0].slice(0, 8)}-${pair[1].slice(0, 8)}`;
+    return channels.find(
+      (c) =>
+        c.peer_department_id === dept.id ||
+        c.channel_code.toLowerCase() === expectedCode.toLowerCase() ||
+        ((c.participant_department_ids ?? []).includes(dept.id) &&
+          c.channel_code.startsWith("DEPT-DM-")),
+    );
+  };
+
   const activeChannel = useMemo(
-    () => channels.find((c) => c.id === selectedChannelId) ?? channels[0] ?? null,
+    () =>
+      channels.find((c) => c.id === selectedChannelId) ??
+      channels.find((c) => c.channel_code === "PRAVAH-INTERDEPT-OPS") ??
+      channels[0] ??
+      null,
     [channels, selectedChannelId],
+  );
+
+  const groupChannels = useMemo(
+    () => channels.filter((c) => !c.channel_code.startsWith("DEPT-DM-")),
+    [channels],
   );
 
   const messagesQuery = useQuery({
     queryKey: ["dept-channel-messages", activeChannel?.id],
-    queryFn: () => api.listChannelMessages(activeChannel!.id, { limit: 150 }),
+    queryFn: () => api.listChannelMessages(activeChannel!.id, { limit: 200 }),
     enabled: Boolean(activeChannel?.id),
-    refetchInterval: 8000,
+    refetchInterval: 6000,
   });
 
-  // Mark read on channel switch
+  // Mark open channel read on selection or incoming messages
   useEffect(() => {
     if (activeChannel?.id && activeChannel.unread_count > 0) {
       void api.markChannelRead(activeChannel.id).then(() => {
@@ -428,41 +474,105 @@ export function CommunicationSection() {
     }
   }, [activeChannel?.id, activeChannel?.unread_count, api, queryClient]);
 
-  // Realtime message delivery & missed-message reconnect sync
+  // Auto-scroll chat window to newest message
+  useEffect(() => {
+    feedEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messagesQuery.data?.length, activeChannel?.id]);
+
+  // Supabase Realtime subscription on public.messages + communication_channels
   useEffect(() => {
     const sb = getSupabaseClient();
-    if (!sb) return;
+    if (!sb || !accessToken) {
+      setRealtimeConnState("fallback");
+      return;
+    }
+    setRealtimeConnState("connecting");
+    void sb.realtime.setAuth(accessToken);
+
     const ch = sb
-      .channel(`dept-chat-live-${activeChannel?.id ?? "none"}`)
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages" }, () => {
-        void queryClient.invalidateQueries({ queryKey: ["dept-comm-channels"] });
-        if (activeChannel?.id) {
-          void queryClient.invalidateQueries({ queryKey: ["dept-channel-messages", activeChannel.id] });
-        }
-      })
+      .channel(`dept-chat-live-${authContext?.department_id ?? "dept"}`)
+      .on(
+        "postgres_changes",
+        { event: "INSERT", schema: "public", table: "messages" },
+        (payload) => {
+          const rec = (payload.new || {}) as Record<string, unknown>;
+          const msgChannelId = String(rec.channel_id || "");
+          const senderProfileId = String(rec.sender_profile_id || "");
+          const bodyPreview = String(rec.body || "").slice(0, 120);
+
+          void queryClient.invalidateQueries({ queryKey: ["dept-comm-channels"] });
+          void queryClient.invalidateQueries({ queryKey: ["dept-notifications-feed"] });
+
+          if (activeChannel?.id && msgChannelId === activeChannel.id) {
+            void queryClient.invalidateQueries({
+              queryKey: ["dept-channel-messages", activeChannel.id],
+            });
+            if (senderProfileId && senderProfileId !== authContext?.profile?.id) {
+              void api.markChannelRead(activeChannel.id);
+            }
+          } else if (senderProfileId && senderProfileId !== authContext?.profile?.id) {
+            const matchedRoom = channels.find((room) => room.id === msgChannelId);
+            setIncomingAlert({
+              channelId: msgChannelId,
+              label: matchedRoom?.name ?? "Incoming Interdepartmental Message",
+              preview: bodyPreview,
+            });
+          }
+        },
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "communication_channels" },
+        () => {
+          void queryClient.invalidateQueries({ queryKey: ["dept-comm-channels"] });
+        },
+      )
       .subscribe((status) => {
-        if (status === "SUBSCRIBED" && activeChannel?.id) {
-          void queryClient.invalidateQueries({ queryKey: ["dept-channel-messages", activeChannel.id] });
+        if (status === "SUBSCRIBED") {
+          setRealtimeConnState("subscribed");
+          if (activeChannel?.id) {
+            void queryClient.invalidateQueries({
+              queryKey: ["dept-channel-messages", activeChannel.id],
+            });
+          }
+        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          setRealtimeConnState("fallback");
         }
       });
 
     return () => {
       void sb.removeChannel(ch);
     };
-  }, [activeChannel?.id, queryClient]);
+  }, [accessToken, activeChannel?.id, api, authContext?.department_id, authContext?.profile?.id, channels, queryClient]);
 
-  const ensureMut = useMutation({
-    mutationFn: () =>
+  const openDirectDeptMut = useMutation({
+    mutationFn: (dept: DepartmentRecord) =>
       api.ensureChannel({
-        channel_type: newChannelType,
-        incident_id: newChannelIncidentId || null,
-        target_department_id: newChannelTargetDeptId || null,
-        name: newChannelName.trim() || null,
+        channel_type: "interdepartmental",
+        target_department_id: dept.id,
+        name: `${authContext?.profile.department?.short_name ?? "DEPT"} <-> ${dept.short_name}`,
       }),
     onSuccess: async (ch) => {
       setActionError(null);
+      setIncomingAlert((prev) => (prev?.channelId === ch.id ? null : prev));
       setSelectedChannelId(ch.id);
-      setNewChannelName("");
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["dept-comm-channels"] }),
+        queryClient.invalidateQueries({ queryKey: ["dept-channel-messages", ch.id] }),
+      ]);
+    },
+    onError: (err) => setActionError(normalizeApiError(err).message),
+  });
+
+  const openWarRoomMut = useMutation({
+    mutationFn: (payload: {
+      channel_type: ChannelType;
+      incident_id?: string | null;
+      name?: string | null;
+    }) => api.ensureChannel(payload),
+    onSuccess: async (ch) => {
+      setActionError(null);
+      setSelectedChannelId(ch.id);
       await queryClient.invalidateQueries({ queryKey: ["dept-comm-channels"] });
     },
     onError: (err) => setActionError(normalizeApiError(err).message),
@@ -489,8 +599,9 @@ export function CommunicationSection() {
 
   const shareIncidentEvidence = () => {
     if (!activeChannel) return;
-    const linked = (inboxQuery.data?.items ?? []).find((x) => x.incident.id === activeChannel.incident_id)
-      ?? inboxQuery.data?.items[0];
+    const linked =
+      (inboxQuery.data?.items ?? []).find((x) => x.incident.id === activeChannel.incident_id) ??
+      inboxQuery.data?.items[0];
     if (!linked) {
       setActionError("No active incident evidence available to attach.");
       return;
@@ -507,149 +618,212 @@ export function CommunicationSection() {
     });
   };
 
+  const totalUnread = channels.reduce((sum, ch) => sum + (ch.unread_count ?? 0), 0);
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold tracking-tight text-slate-900">
-            Interdepartmental Coordination & Tactical Comms
+            Interdepartmental Communication &amp; Tactical Comms
           </h2>
           <p className="text-sm text-slate-600">
-            Real-time agency rooms, incident war rooms, unread tracking, and evidence sharing for{" "}
-            <strong>{authContext?.department_name}</strong>.
+            Direct peer messaging across all {otherDepartments.length + 1} active departments, incident war rooms,
+            and persistent Realtime alerts for <strong>{authContext?.department_name}</strong>.
           </p>
         </div>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => {
-            void queryClient.invalidateQueries({ queryKey: ["dept-comm-channels"] });
-            void queryClient.invalidateQueries({ queryKey: ["dept-channel-messages"] });
-          }}
-        >
-          <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
-          Sync Missed Messages
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant={realtimeConnState === "subscribed" ? "success" : "moderate"} className="gap-1.5">
+            <Radio className="h-3.5 w-3.5" />
+            {realtimeConnState === "subscribed" ? "Supabase Realtime Live" : "Realtime Polling Sync"}
+          </Badge>
+          {totalUnread > 0 && <Badge variant="critical">{totalUnread} unread</Badge>}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              void queryClient.invalidateQueries({ queryKey: ["dept-comm-channels"] });
+              void queryClient.invalidateQueries({ queryKey: ["dept-channel-messages"] });
+              void deptsQuery.refetch();
+            }}
+          >
+            <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+            Sync Messages
+          </Button>
+        </div>
       </div>
 
       {actionError && <Alert variant="destructive">{actionError}</Alert>}
 
+      {incomingAlert && (
+        <Alert variant="info" className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs">
+            <Bell className="h-4 w-4 text-blue-600 shrink-0" />
+            <span>
+              <strong>{incomingAlert.label}:</strong> {incomingAlert.preview}
+            </span>
+          </div>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              setSelectedChannelId(incomingAlert.channelId);
+              setIncomingAlert(null);
+            }}
+          >
+            Open Conversation
+          </Button>
+        </Alert>
+      )}
+
       <div className="grid gap-4 lg:grid-cols-12">
-        {/* Channel Directory & Room Creator */}
+        {/* Left Sidebar: Dynamic Active Departments + Shared & Incident Channels */}
         <div className="space-y-4 lg:col-span-4">
           <Card>
             <CardHeader className="pb-2">
               <CardTitle className="flex items-center gap-1.5 text-sm">
-                <MessageSquare className="h-4 w-4 text-blue-600" />
-                Authorized Channels ({channels.length})
+                <Building2 className="h-4 w-4 text-blue-600" />
+                Direct Department Channels ({otherDepartments.length})
               </CardTitle>
+              <CardDescription className="text-[11px]">
+                Select any active department (including dynamically added departments) to open direct messaging without
+                an active incident.
+              </CardDescription>
             </CardHeader>
-            <CardContent className="space-y-1.5 text-xs">
-              {channels.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => setSelectedChannelId(c.id)}
-                  className={`w-full rounded border p-2.5 text-left transition ${
-                    activeChannel?.id === c.id
-                      ? "border-blue-600 bg-blue-50/50"
-                      : "border-slate-200 bg-white hover:bg-slate-50"
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-slate-900 truncate">{c.name}</span>
-                    {c.unread_count > 0 && <Badge variant="critical">{c.unread_count} new</Badge>}
-                  </div>
-                  <div className="mt-0.5 flex items-center justify-between text-[11px] text-slate-500">
-                    <span>{c.channel_type}</span>
-                    {c.last_message_at && <span>{formatUtcTimestamp(c.last_message_at)}</span>}
-                  </div>
-                  {c.last_message_preview && (
-                    <div className="mt-1 truncate text-[11px] text-slate-600">
-                      {c.last_message_preview}
-                    </div>
-                  )}
-                </button>
-              ))}
+            <CardContent className="max-h-72 space-y-1.5 overflow-y-auto text-xs">
+              {deptsQuery.isLoading ? (
+                <div className="py-3 text-slate-500">Loading active departments...</div>
+              ) : otherDepartments.length === 0 ? (
+                <div className="py-3 text-slate-500">No other active departments configured.</div>
+              ) : (
+                otherDepartments.map((dept) => {
+                  const dm = findDirectChannelForDepartment(dept);
+                  const isActiveDm = Boolean(dm && activeChannel?.id === dm.id);
+                  return (
+                    <button
+                      key={dept.id}
+                      type="button"
+                      disabled={openDirectDeptMut.isPending}
+                      onClick={() => {
+                        if (dm) {
+                          setSelectedChannelId(dm.id);
+                          setIncomingAlert((prev) => (prev?.channelId === dm.id ? null : prev));
+                        } else {
+                          openDirectDeptMut.mutate(dept);
+                        }
+                      }}
+                      className={`w-full rounded-md border p-2.5 text-left transition ${
+                        isActiveDm
+                          ? "border-blue-600 bg-blue-50/70 shadow-sm"
+                          : "border-slate-200 bg-white hover:border-blue-300 hover:bg-slate-50"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate font-semibold text-slate-900">{dept.name}</span>
+                        <div className="flex items-center gap-1">
+                          <Badge variant="neutral" className="text-[10px]">
+                            {dept.short_name}
+                          </Badge>
+                          {(dm?.unread_count ?? 0) > 0 && (
+                            <Badge variant="critical" className="text-[10px]">
+                              {dm!.unread_count} new
+                            </Badge>
+                          )}
+                        </div>
+                      </div>
+                      <div className="mt-1 truncate text-[11px] text-slate-500">
+                        {dm?.last_message_preview
+                          ? `${dm.last_message_preview}`
+                          : "Click to start direct conversation"}
+                      </div>
+                    </button>
+                  );
+                })
+              )}
             </CardContent>
           </Card>
 
           <Card>
             <CardHeader className="pb-2">
               <CardTitle className="flex items-center gap-1.5 text-sm">
-                <Plus className="h-4 w-4 text-blue-600" />
-                Open Coordination Room
+                <MessageSquare className="h-4 w-4 text-indigo-600" />
+                Incident War Rooms &amp; Multi-Dept Rooms ({groupChannels.length})
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-2 text-xs">
-              <div>
-                <Label>Room Type</Label>
-                <select
-                  className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1.5"
-                  value={newChannelType}
-                  onChange={(e) => setNewChannelType(e.target.value as ChannelType)}
-                >
-                  <option value="interdepartmental">Direct / Interdepartmental</option>
-                  <option value="incident_war_room">Incident War Room</option>
-                  <option value="broadcast">All-Department Broadcast</option>
-                </select>
+              <div className="max-h-52 space-y-1.5 overflow-y-auto">
+                {groupChannels.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedChannelId(c.id);
+                      setIncomingAlert((prev) => (prev?.channelId === c.id ? null : prev));
+                    }}
+                    className={`w-full rounded border p-2 text-left transition ${
+                      activeChannel?.id === c.id
+                        ? "border-blue-600 bg-blue-50/60"
+                        : "border-slate-200 bg-white hover:bg-slate-50"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate font-semibold text-slate-900">{c.name}</span>
+                      {c.unread_count > 0 && <Badge variant="critical">{c.unread_count} new</Badge>}
+                    </div>
+                    <div className="mt-0.5 flex items-center justify-between text-[11px] text-slate-500">
+                      <span>{c.channel_type.replace(/_/g, " ")}</span>
+                      {c.last_message_at && <span>{formatUtcTimestamp(c.last_message_at)}</span>}
+                    </div>
+                  </button>
+                ))}
               </div>
-              {newChannelType === "interdepartmental" && (
-                <div>
-                  <Label>Peer Department</Label>
+
+              <div className="border-t border-slate-100 pt-2 space-y-2">
+                <Label>Open Incident Group War Room</Label>
+                <div className="flex gap-1.5">
                   <select
-                    className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1.5"
-                    value={newChannelTargetDeptId}
-                    onChange={(e) => setNewChannelTargetDeptId(e.target.value)}
+                    aria-label="Select incident for group war room"
+                    className="flex-1 rounded border border-slate-300 bg-white px-2 py-1.5 text-xs"
+                    value={newIncidentId}
+                    onChange={(e) => setNewIncidentId(e.target.value)}
                   >
-                    <option value="">All / Multi-Department Room</option>
-                    {(deptsQuery.data?.items ?? [])
-                      .filter((d) => d.id !== authContext?.department_id)
-                      .map((d) => (
-                        <option key={d.id} value={d.id}>
-                          {d.name} ({d.code})
-                        </option>
-                      ))}
-                  </select>
-                </div>
-              )}
-              {newChannelType === "incident_war_room" && (
-                <div>
-                  <Label>Incident</Label>
-                  <select
-                    className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1.5"
-                    value={newChannelIncidentId}
-                    onChange={(e) => setNewChannelIncidentId(e.target.value)}
-                  >
-                    <option value="">Select incident...</option>
+                    <option value="">Choose active incident...</option>
                     {(inboxQuery.data?.items ?? []).map((item) => (
                       <option key={item.incident.id} value={item.incident.id}>
                         {item.incident.incident_code} — {item.incident.title}
                       </option>
                     ))}
                   </select>
+                  <Button
+                    size="sm"
+                    disabled={!newIncidentId || openWarRoomMut.isPending}
+                    onClick={() =>
+                      openWarRoomMut.mutate({
+                        channel_type: "incident_war_room",
+                        incident_id: newIncidentId,
+                      })
+                    }
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </Button>
                 </div>
-              )}
-              <Input
-                value={newChannelName}
-                onChange={(e) => setNewChannelName(e.target.value)}
-                placeholder="Optional room label..."
-              />
-              <Button size="sm" disabled={ensureMut.isPending} onClick={() => ensureMut.mutate()}>
-                Open / Join Channel
-              </Button>
+              </div>
             </CardContent>
           </Card>
         </div>
 
-        {/* Message Feed & Composer */}
-        <Card className="lg:col-span-8">
-          <CardHeader className="pb-2">
+        {/* Right Chat Window */}
+        <Card className="lg:col-span-8 flex flex-col">
+          <CardHeader className="border-b border-slate-100 pb-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <CardTitle className="text-base">{activeChannel?.name ?? "Select a Channel"}</CardTitle>
+                <CardTitle className="text-base">
+                  {activeChannel?.name ?? "Select a Department or Room"}
+                </CardTitle>
                 <CardDescription className="text-xs">
-                  {activeChannel ? `${activeChannel.channel_code} · ${activeChannel.channel_type}` : "—"}
+                  {activeChannel
+                    ? `${activeChannel.channel_code} · ${activeChannel.channel_type.replace(/_/g, " ")}`
+                    : "Choose any active department on the left sidebar to begin."}
                 </CardDescription>
               </div>
               {activeChannel && (
@@ -665,60 +839,72 @@ export function CommunicationSection() {
               )}
             </div>
           </CardHeader>
-          <CardContent className="space-y-3 text-xs">
-            <div className="h-[380px] overflow-y-auto rounded-md border border-slate-200 bg-slate-50 p-3 space-y-2">
-              {(messagesQuery.data ?? []).map((m) => {
-                const isOwn = m.sender_profile_id === authContext?.profile?.id;
-                return (
-                  <div
-                    key={m.id}
-                    className={`rounded-md border p-2.5 ${
-                      isOwn
-                        ? "ml-6 border-blue-200 bg-blue-50"
-                        : "mr-6 border-slate-200 bg-white"
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
-                      <span className="font-semibold text-slate-900">
-                        {m.sender_name ?? "PRAVAH System"}{" "}
-                        {m.sender_department_code && (
-                          <Badge variant="operational">{m.sender_department_code.toUpperCase()}</Badge>
-                        )}
-                      </span>
-                      <span className="text-slate-500">
-                        {m.message_type !== "text" && (
-                          <Badge variant="moderate" className="mr-1">
-                            {m.message_type}
-                          </Badge>
-                        )}
-                        {formatUtcTimestamp(m.sent_at)}
-                      </span>
+          <CardContent className="flex-1 space-y-3 pt-4 text-xs">
+            <div className="h-[440px] space-y-2.5 overflow-y-auto rounded-md border border-slate-200 bg-slate-50 p-3">
+              {messagesQuery.isLoading ? (
+                <div className="py-12 text-center text-slate-500">Loading conversation history...</div>
+              ) : (messagesQuery.data ?? []).length === 0 ? (
+                <div className="py-12 text-center text-slate-500">
+                  No messages yet in this room. Send a message below to notify participants in real time.
+                </div>
+              ) : (
+                (messagesQuery.data ?? []).map((m) => {
+                  const isOwnDept =
+                    m.sender_department_id === authContext?.department_id ||
+                    m.sender_profile_id === authContext?.profile?.id;
+                  return (
+                    <div
+                      key={m.id}
+                      className={`rounded-md border p-2.5 shadow-sm ${
+                        isOwnDept
+                          ? "ml-8 border-blue-200 bg-blue-50"
+                          : "mr-8 border-slate-200 bg-white"
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
+                        <span className="flex items-center gap-1.5 font-semibold text-slate-900">
+                          <span>{m.sender_name ?? "Department Dispatcher"}</span>
+                          {m.sender_department_code && (
+                            <Badge variant={isOwnDept ? "operational" : "neutral"} className="text-[10px]">
+                              {m.sender_department_code.toUpperCase()}
+                            </Badge>
+                          )}
+                        </span>
+                        <span className="text-slate-500">
+                          {m.message_type !== "text" && (
+                            <Badge variant="moderate" className="mr-1 text-[10px]">
+                              {m.message_type}
+                            </Badge>
+                          )}
+                          {formatUtcTimestamp(m.sent_at)}
+                        </span>
+                      </div>
+                      <div className="mt-1 whitespace-pre-wrap text-slate-800">{m.body}</div>
                     </div>
-                    <div className="mt-1 whitespace-pre-wrap text-slate-800">{m.body}</div>
-                  </div>
-                );
-              })}
-              {(messagesQuery.data ?? []).length === 0 && (
-                <div className="text-slate-500">No messages recorded in this channel yet.</div>
+                  );
+                })
               )}
+              <div ref={feedEndRef} />
             </div>
 
             {activeChannel && (
               <div className="flex flex-wrap gap-2">
                 <select
-                  className="rounded-md border border-slate-300 bg-white px-2 py-1.5"
+                  aria-label="Message type"
+                  className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5"
                   value={messageType}
                   onChange={(e) => setMessageType(e.target.value as MessageType)}
                 >
                   <option value="text">Operational Note</option>
                   <option value="resource_alert">Resource Alert</option>
-                  <option value="location_pin">Location Update</option>
+                  <option value="location_pin">Location Pin</option>
                 </select>
                 <Input
+                  aria-label="Message input"
                   className="flex-1"
                   value={messageBody}
                   onChange={(e) => setMessageBody(e.target.value)}
-                  placeholder="Type departmental coordination update..."
+                  placeholder="Write an interdepartmental message..."
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && messageBody.trim() && !sendMut.isPending) {
                       sendMut.mutate(undefined);
@@ -731,7 +917,7 @@ export function CommunicationSection() {
                   onClick={() => sendMut.mutate(undefined)}
                 >
                   <Send className="mr-1.5 h-3.5 w-3.5" />
-                  Send
+                  {sendMut.isPending ? "Sending..." : "Send"}
                 </Button>
               </div>
             )}

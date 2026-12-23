@@ -39,6 +39,18 @@ export function CommandLayout() {
     Boolean(authorizedDeptCode) &&
     departmentCode === authorizedDeptCode;
 
+  const commChannelsQuery = useQuery({
+    queryKey: ["dept-comm-channels", authorizedDeptId],
+    queryFn: () => (typeof api.listChannels === "function" ? api.listChannels() : Promise.resolve([])),
+    enabled: isWorkspaceAuthorized && Boolean(authorizedDeptId),
+    refetchInterval: 12000,
+  });
+
+  const unreadCommsCount = (commChannelsQuery.data ?? []).reduce(
+    (acc, ch) => acc + (ch.unread_count ?? 0),
+    0,
+  );
+
   useEffect(() => {
     if (!isWorkspaceAuthorized || !authorizedDeptId || !accessToken) {
       return;
@@ -54,6 +66,8 @@ export function CommandLayout() {
         void queryClient.invalidateQueries({ queryKey: ["dept-notifications-feed"] });
         void queryClient.invalidateQueries({ queryKey: ["dept-urgency-rankings"] });
         void queryClient.invalidateQueries({ queryKey: ["dept-allocation-plans"] });
+        void queryClient.invalidateQueries({ queryKey: ["dept-comm-channels"] });
+        void queryClient.invalidateQueries({ queryKey: ["dept-channel-messages"] });
       },
     );
   }, [accessToken, authorizedDeptId, isWorkspaceAuthorized, queryClient]);
@@ -129,6 +143,11 @@ export function CommandLayout() {
                 {item.slug === "notifications" && realtimeEvents.length > 0 && (
                   <span className="rounded-full bg-red-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
                     {realtimeEvents.length}
+                  </span>
+                )}
+                {item.slug === "communication" && unreadCommsCount > 0 && (
+                  <span className="rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-slate-950">
+                    {unreadCommsCount}
                   </span>
                 )}
               </NavLink>
