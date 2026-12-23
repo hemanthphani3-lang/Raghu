@@ -10,6 +10,7 @@ import type {
   DepartmentalMapLayersResponse,
   DepartmentListResponse,
   DepartmentMapContextResponse,
+  DirectTeamMissionAssignRequest,
   EmployeeCreateRequest,
   EmployeeRecordResponse,
   EmployeeUpdateRequest,
@@ -580,6 +581,16 @@ export class DepartmentalPortalApi {
   ): Promise<RescueTeamManagementResponse> {
     const { data } = await this.http.patch<RescueTeamManagementResponse>(
       `/api/v1/departments/rescue-teams/${teamId}`,
+      payload,
+    );
+    return data;
+  }
+
+  async assignRescueTeamMission(
+    payload: DirectTeamMissionAssignRequest,
+  ): Promise<Phase4MissionDetailResponse> {
+    const { data } = await this.http.post<Phase4MissionDetailResponse>(
+      "/api/v1/missions/assign-team",
       payload,
     );
     return data;

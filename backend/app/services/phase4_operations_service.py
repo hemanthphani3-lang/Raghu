@@ -46,6 +46,7 @@ from app.schemas.phase4 import (
     ChannelOverviewResponse,
     CivilianReportLifecycleResponse,
     DepartmentalMapLayersResponse,
+    DirectTeamMissionAssignRequest,
     EnrichedMessageResponse,
     ExternalRequestConfirmRequest,
     ExternalRequestCreateRequest,
@@ -218,6 +219,10 @@ class Phase4OperationsService:
                           SELECT 1 FROM public.supporting_department_assignments sda
                           WHERE sda.incident_id = i.id AND sda.department_id = :did
                             AND sda.assignment_status IN ('requested', 'accepted', 'active')
+                      )
+                      OR EXISTS (
+                          SELECT 1 FROM public.incident_department_states ids
+                          WHERE ids.incident_id = i.id AND ids.department_id = :did
                       )
                       OR EXISTS (
                           SELECT 1 FROM public.rescue_missions rm
@@ -733,6 +738,306 @@ class Phase4OperationsService:
             reoptimization_triggered=reopt,
             authorized_at=now,
         )
+
+    def assign_rescue_team_mission(
+        self,
+        *,
+        principal: AuthenticatedPrincipal,
+        payload: DirectTeamMissionAssignRequest,
+    ) -> Phase4MissionDetailResponse:
+        if principal.role_code != "system_admin":
+            if (
+                principal.scope != RoleScope.DEPARTMENT
+                or principal.department_id is None
+                or (
+                    "mission:dispatch_department" not in principal.permissions
+                    and "department:manage_teams" not in principal.permissions
+                    and "allocation:approve_department" not in principal.permissions
+                )
+            ):
+                raise ForbiddenError(
+                    "Only authorized departmental commanders or team dispatchers may assign rescue teams."
+                )
+
+        engine = self._require_engine()
+        now = _utc_now()
+        with engine.begin() as conn:
+            team = conn.execute(
+                text(
+                    """
+                    SELECT rt.id, rt.department_id, rt.team_code, rt.name, rt.status::text AS status,
+                           rt.is_active,
+                           ST_Y(COALESCE(rt.current_location, rt.base_location, d.headquarters_location)::geometry) AS team_lat,
+                           ST_X(COALESCE(rt.current_location, rt.base_location, d.headquarters_location)::geometry) AS team_lon,
+                           (SELECT rp.id FROM public.rescue_personnel rp
+                            WHERE rp.team_id = rt.id AND rp.is_active = TRUE
+                            ORDER BY rp.is_team_lead DESC LIMIT 1) AS lead_personnel_id
+                    FROM public.rescue_teams rt
+                    JOIN public.departments d ON d.id = rt.department_id
+                    WHERE rt.id = :tid
+                    FOR UPDATE OF rt
+                    """
+                ),
+                {"tid": payload.rescue_team_id},
+            ).mappings().first()
+            if team is None:
+                raise NotFoundError("Rescue team not found.")
+            if principal.role_code != "system_admin" and team["department_id"] != principal.department_id:
+                raise ForbiddenError(
+                    "Departments can only assign missions to rescue teams belonging to their own department."
+                )
+            if not team["is_active"]:
+                raise ConflictError(f"Rescue team '{team['team_code']}' is inactive and cannot be assigned.")
+            if team["status"] in ("off_duty", "unavailable", "deployed"):
+                raise ConflictError(
+                    f"Rescue team '{team['team_code']}' is currently '{team['status']}' and unavailable for new dispatch."
+                )
+
+            active_mission = conn.execute(
+                text(
+                    """
+                    SELECT id, mission_code, incident_id FROM public.rescue_missions
+                    WHERE rescue_team_id = :tid
+                      AND mission_status IN ('assigned', 'acknowledged', 'en_route', 'on_scene', 'in_progress')
+                    LIMIT 1
+                    """
+                ),
+                {"tid": team["id"]},
+            ).mappings().first()
+            if active_mission is not None:
+                raise ConflictError(
+                    f"Rescue team '{team['team_code']}' is already assigned to active mission '{active_mission['mission_code']}'."
+                )
+
+            inc = conn.execute(
+                text(
+                    """
+                    SELECT id, incident_code, title, status::text AS status,
+                           severity_level::text AS severity_level,
+                           ST_Y(COALESCE(centroid_location, initial_location)::geometry) AS inc_lat,
+                           ST_X(COALESCE(centroid_location, initial_location)::geometry) AS inc_lon
+                    FROM public.incidents
+                    WHERE id = :iid
+                    FOR UPDATE
+                    """
+                ),
+                {"iid": payload.incident_id},
+            ).mappings().first()
+            if inc is None:
+                raise NotFoundError("Incident not found.")
+            if inc["status"] in ("closed", "duplicate_merged"):
+                raise ConflictError(f"Incident '{inc['incident_code']}' is already '{inc['status']}'.")
+            if principal.role_code != "system_admin" and not self._department_has_incident_access(
+                conn, incident_id=payload.incident_id, department_id=team["department_id"]
+            ):
+                raise ForbiddenError("Not authorized to dispatch a team to an incident outside your department.")
+
+            linked_res = conn.execute(
+                text(
+                    """
+                    SELECT id, resource_code, name, status::text AS status, available_quantity,
+                           ST_Y(COALESCE(current_location, home_location)::geometry) AS res_lat,
+                           ST_X(COALESCE(current_location, home_location)::geometry) AS res_lon
+                    FROM public.resources
+                    WHERE rescue_team_id = :tid
+                    FOR UPDATE
+                    """
+                ),
+                {"tid": team["id"]},
+            ).mappings().first()
+
+            if linked_res is not None and int(linked_res["available_quantity"]) > 0 and linked_res["status"] in ("available", "reserved"):
+                new_avail = int(linked_res["available_quantity"]) - 1
+                conn.execute(
+                    text(
+                        """
+                        UPDATE public.resources
+                        SET available_quantity = :navail,
+                            status = CAST(:nstatus AS public.resource_status),
+                            version = version + 1
+                        WHERE id = :rid
+                        """
+                    ),
+                    {
+                        "navail": new_avail,
+                        "nstatus": "deployed" if new_avail <= 0 else linked_res["status"],
+                        "rid": linked_res["id"],
+                    },
+                )
+                conn.execute(
+                    text(
+                        """
+                        INSERT INTO public.resource_availability_records (
+                            resource_id, incident_id, availability_state, quantity,
+                            reservation_token, is_active, recorded_by_profile_id, notes
+                        )
+                        VALUES (
+                            :rid, :iid, 'committed_reserved', 1,
+                            :tok, TRUE, :actor, :notes
+                        )
+                        """
+                    ),
+                    {
+                        "rid": linked_res["id"],
+                        "iid": inc["id"],
+                        "tok": uuid.uuid4(),
+                        "actor": principal.profile_id,
+                        "notes": f"Direct team assignment ({team['team_code']}): {payload.instructions.strip()}",
+                    },
+                )
+
+            origin_lat = float((linked_res and linked_res["res_lat"]) or team["team_lat"] or 17.7118)
+            origin_lon = float((linked_res and linked_res["res_lon"]) or team["team_lon"] or 83.3025)
+            inc_lat = float(inc["inc_lat"] or 17.6868)
+            inc_lon = float(inc["inc_lon"] or 83.2185)
+
+            route_info = self._osrm.get_route_geometry(
+                origin_lat=origin_lat,
+                origin_lon=origin_lon,
+                dest_lat=inc_lat,
+                dest_lon=inc_lon,
+            )
+
+            sev = str(inc["severity_level"] or "moderate")
+            prio = payload.priority_level.value if payload.priority_level is not None else (
+                "critical" if sev in ("critical", "extreme") else ("high" if sev == "high" else "normal")
+            )
+            mission_code = f"MIS-{now.strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
+
+            mission_id = conn.execute(
+                text(
+                    """
+                    INSERT INTO public.rescue_missions (
+                        mission_code, incident_id, department_id, rescue_team_id,
+                        lead_personnel_id, resource_id, mission_status, priority_level,
+                        target_location, instructions, approved_by_profile_id, approved_at,
+                        route_geometry, estimated_distance_m, estimated_duration_s,
+                        route_source, dispatched_at
+                    )
+                    VALUES (
+                        :mcode, :iid, :did, :tid,
+                        :lpid, :rid, 'assigned', CAST(:prio AS public.priority_level),
+                        ST_SetSRID(ST_MakePoint(:lon, :lat), 4326)::geography,
+                        :instr, :actor, :now_ts,
+                        CAST(:rgeom AS jsonb), :dist_m, :dur_s,
+                        :rsrc, :now_ts
+                    )
+                    RETURNING id
+                    """
+                ),
+                {
+                    "mcode": mission_code,
+                    "iid": inc["id"],
+                    "did": team["department_id"],
+                    "tid": team["id"],
+                    "lpid": team["lead_personnel_id"],
+                    "rid": linked_res["id"] if linked_res else None,
+                    "prio": prio,
+                    "lon": inc_lon,
+                    "lat": inc_lat,
+                    "instr": payload.instructions.strip(),
+                    "actor": principal.profile_id,
+                    "now_ts": now,
+                    "rgeom": json.dumps(route_info["route_geometry"]) if route_info["route_geometry"] else None,
+                    "dist_m": route_info["travel_distance_m"],
+                    "dur_s": route_info["travel_duration_s"],
+                    "rsrc": route_info["route_source"],
+                },
+            ).scalar_one()
+
+            conn.execute(
+                text(
+                    """
+                    INSERT INTO public.mission_updates (
+                        mission_id, updated_by_profile_id, previous_status, new_status,
+                        summary, field_notes
+                    )
+                    VALUES (
+                        :mid, :actor, NULL, 'assigned',
+                        :summary, CAST(:fnotes AS jsonb)
+                    )
+                    """
+                ),
+                {
+                    "mid": mission_id,
+                    "actor": principal.profile_id,
+                    "summary": f"Mission {mission_code} directly assigned to Rescue Team {team['team_code']} ({team['name']}).",
+                    "fnotes": json.dumps({"assignment_mode": "direct_team_dispatch", "rescue_team_id": str(team["id"])}),
+                },
+            )
+
+            conn.execute(
+                text(
+                    """
+                    UPDATE public.rescue_teams
+                    SET status = 'deployed'::public.team_status,
+                        updated_at = :now_ts
+                    WHERE id = :tid
+                    """
+                ),
+                {"tid": team["id"], "now_ts": now},
+            )
+
+            conn.execute(
+                text(
+                    """
+                    UPDATE public.incidents
+                    SET status = CASE
+                        WHEN status IN ('reported', 'classified', 'awaiting_claim', 'claimed')
+                            THEN 'dispatching'::public.incident_status
+                        ELSE status
+                    END
+                    WHERE id = :iid
+                    """
+                ),
+                {"iid": inc["id"]},
+            )
+
+            team_profiles = conn.execute(
+                text(
+                    "SELECT profile_id FROM public.rescue_personnel WHERE team_id = :tid AND is_active = TRUE"
+                ),
+                {"tid": team["id"]},
+            ).scalars().all()
+            for prof_id in team_profiles:
+                self._insert_notification(
+                    conn,
+                    recipient_profile_id=prof_id,
+                    alert_scope="targeted",
+                    notification_type="mission_assigned",
+                    severity="high",
+                    title=f"Mission Assigned: {mission_code}",
+                    body=f"{inc['incident_code']} — {inc['title']}. {payload.instructions.strip()}",
+                    entity_type="rescue_mission",
+                    entity_id=mission_id,
+                    reason=f"Direct departmental assignment to team {team['team_code']}",
+                    triggered_by_dept_id=team["department_id"],
+                    dedup_key=f"mission:{mission_id}:profile:{prof_id}:assigned",
+                )
+
+            self._insert_audit(
+                conn,
+                principal=principal,
+                action="rescue_team_direct_assigned",
+                entity_type="rescue_mission",
+                entity_id=mission_id,
+                metadata={
+                    "mission_code": mission_code,
+                    "incident_id": str(inc["id"]),
+                    "rescue_team_id": str(team["id"]),
+                    "rescue_team_code": team["team_code"],
+                    "instructions": payload.instructions.strip(),
+                },
+            )
+
+        if payload.trigger_reoptimization:
+            self._alloc.try_coalesced_reoptimization(
+                trigger_event=f"direct_team_assigned:{team['team_code']}",
+                principal=principal,
+                include_simulated=True,
+            )
+
+        return self.get_mission_detail(mission_id=mission_id, principal=principal)
 
     # -------------------------------------------------------------------------
     # 2. Rescue Missions List, Detail, Lifecycle, Telemetry, Verification, Close

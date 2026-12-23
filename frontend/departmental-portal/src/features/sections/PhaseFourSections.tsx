@@ -16,6 +16,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { Alert } from "@/components/ui/alert";
+import { AssignTeamToIncidentCard } from "@/components/AssignTeamToIncidentCard";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -180,6 +181,8 @@ export function RescueTeamTrackingSection() {
       {actionError && <Alert variant="destructive">{actionError}</Alert>}
       {actionMsg && <Alert variant="success">{actionMsg}</Alert>}
 
+      <AssignTeamToIncidentCard onAssigned={() => void refreshAll()} />
+
       <div className="grid gap-4 lg:grid-cols-12">
         <Card className="lg:col-span-5">
           <CardHeader>
@@ -192,7 +195,7 @@ export function RescueTeamTrackingSection() {
           <CardContent className="space-y-2">
             {missions.length === 0 ? (
               <div className="rounded border border-slate-200 bg-slate-50 p-4 text-xs text-slate-500">
-                No rescue missions dispatched yet. Authorize a CP-SAT allocation plan in the Allocation Centre to launch missions.
+                No rescue missions dispatched yet. Use the direct team assignment panel above or authorize a CP-SAT plan in the Allocation Centre.
               </div>
             ) : (
               missions.map((m: Phase4MissionSummaryResponse) => {

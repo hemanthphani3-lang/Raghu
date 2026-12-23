@@ -1654,6 +1654,14 @@ export interface RescueTeamManagementResponse {
   updated_at: UTCDatetime;
 }
 
+export interface DirectTeamMissionAssignRequest {
+  incident_id: UUID;
+  rescue_team_id: UUID;
+  priority_level?: PriorityLevel | null;
+  instructions: string;
+  trigger_reoptimization?: boolean;
+}
+
 
 
 

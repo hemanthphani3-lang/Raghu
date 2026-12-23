@@ -10,6 +10,7 @@ from app.api.deps import get_phase4_operations_service
 from app.auth.dependencies import require_any_capability, require_capability
 from app.auth.types import AuthenticatedPrincipal
 from app.schemas.phase4 import (
+    DirectTeamMissionAssignRequest,
     MissionStatusTransitionRequest,
     MissionTelemetryIngestRequest,
     MissionVerifyCompleteRequest,
@@ -39,6 +40,29 @@ def authorize_plan_deployment(
 ) -> PlanDeploymentAuthorizeResponse:
     return service.authorize_plan_deployment(
         plan_id=plan_id,
+        principal=principal,
+        payload=payload,
+    )
+
+
+@router.post(
+    "/assign-team",
+    response_model=Phase4MissionDetailResponse,
+    status_code=201,
+    summary="Departmental assignment: directly dispatch an own-department rescue team to an authorized incident",
+)
+def assign_rescue_team_mission(
+    payload: DirectTeamMissionAssignRequest,
+    principal: AuthenticatedPrincipal = Depends(
+        require_any_capability(
+            "mission:dispatch_department",
+            "department:manage_teams",
+            "allocation:approve_department",
+        )
+    ),
+    service: Phase4OperationsService = Depends(get_phase4_operations_service),
+) -> Phase4MissionDetailResponse:
+    return service.assign_rescue_team_mission(
         principal=principal,
         payload=payload,
     )

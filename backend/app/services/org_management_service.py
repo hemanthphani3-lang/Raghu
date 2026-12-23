@@ -517,6 +517,9 @@ class OrgManagementService:
         department_id: UUID | None = None,
     ) -> list[EmployeeRecordResponse]:
         engine = self._require_engine()
+        if principal.role_code != "system_admin":
+            if department_id is not None and department_id != principal.department_id:
+                raise ForbiddenError("Departments may only view employees belonging to their own department.")
         target_dept_id = (
             department_id
             if principal.role_code == "system_admin"
@@ -1093,6 +1096,8 @@ class OrgManagementService:
         department_id: UUID | None = None,
     ) -> list[RescueTeamManagementResponse]:
         engine = self._require_engine()
+        if principal.role_code != "system_admin" and department_id is not None and department_id != principal.department_id:
+            raise ForbiddenError("Departments may only view rescue teams belonging to their own department.")
         target_dept_id = department_id if principal.role_code == "system_admin" else principal.department_id
         if target_dept_id is None and principal.role_code != "system_admin":
             raise ForbiddenError("Department membership is required.")
@@ -1197,6 +1202,8 @@ class OrgManagementService:
         department_id: UUID | None = None,
         background_tasks: Any = None,
     ) -> RescueTeamManagementResponse:
+        if principal.role_code != "system_admin" and department_id is not None and department_id != principal.department_id:
+            raise ForbiddenError("Departments may only create rescue teams within their own department.")
         target_dept_id = department_id if (principal.role_code == "system_admin" and department_id) else principal.department_id
         if target_dept_id is None:
             raise ForbiddenError("Department membership is required.")

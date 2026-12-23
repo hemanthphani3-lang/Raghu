@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Annotated
 from uuid import UUID
 
-from pydantic import Field
+from pydantic import ConfigDict, Field
 
 from app.schemas.common import (
     DepartmentCategory,
@@ -80,6 +80,13 @@ class DepartmentAdminDetailResponse(DepartmentResponse):
 
 
 class EmployeeCreateRequest(PRAVAHBaseSchema):
+    model_config = ConfigDict(
+        from_attributes=True,
+        populate_by_name=True,
+        str_strip_whitespace=True,
+        extra="forbid",
+    )
+
     full_name: str = Field(..., min_length=2, max_length=120)
     employee_code: str = Field(..., min_length=2, max_length=64)
     email: EmailAddress
@@ -95,6 +102,13 @@ class EmployeeCreateRequest(PRAVAHBaseSchema):
 
 
 class EmployeeUpdateRequest(PRAVAHBaseSchema):
+    model_config = ConfigDict(
+        from_attributes=True,
+        populate_by_name=True,
+        str_strip_whitespace=True,
+        extra="forbid",
+    )
+
     full_name: str | None = Field(default=None, min_length=2, max_length=120)
     employee_code: str | None = Field(default=None, min_length=2, max_length=64)
     phone: str | None = Field(default=None, max_length=32)

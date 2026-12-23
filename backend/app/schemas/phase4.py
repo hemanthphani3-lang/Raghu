@@ -62,6 +62,14 @@ class PlanDeploymentAuthorizeResponse(PRAVAHBaseSchema):
     authorized_at: UTCDatetime
 
 
+class DirectTeamMissionAssignRequest(PRAVAHBaseSchema):
+    incident_id: UUID
+    rescue_team_id: UUID
+    priority_level: PriorityLevel | None = None
+    instructions: str = Field(..., min_length=3, max_length=1000)
+    trigger_reoptimization: bool = True
+
+
 class TeamLocationSnapshotResponse(PRAVAHBaseSchema):
     rescue_team_id: UUID | None = None
     team_code: str | None = None

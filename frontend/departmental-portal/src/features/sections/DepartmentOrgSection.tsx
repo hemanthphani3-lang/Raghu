@@ -14,6 +14,7 @@ import type {
 } from "@shared/contracts/pravah-contracts";
 import { normalizeApiError } from "@shared/utils/error-parser";
 import { Alert } from "@/components/ui/alert";
+import { AssignTeamToIncidentCard } from "@/components/AssignTeamToIncidentCard";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -259,6 +260,11 @@ export function EmployeeManagementSection() {
               Automatically binds the employee to your department and provisions verified Supabase Auth credentials for
               portal / Universal Rescue App access.
             </CardDescription>
+            <div className="pt-1">
+              <Badge variant="operational">
+                Assigned Department (Locked to Your Dept): {authContext?.profile?.department?.name || authContext?.department_name || "Own Department"}
+              </Badge>
+            </div>
           </CardHeader>
           <CardContent>
             <form onSubmit={handleRegister} className="space-y-4">
@@ -662,6 +668,7 @@ export function RescueTeamManagementSection() {
 
   const [showCreate, setShowCreate] = useState(false);
   const [editingTeam, setEditingTeam] = useState<RescueTeamManagementResponse | null>(null);
+  const [assigningTeamId, setAssigningTeamId] = useState<string | undefined>(undefined);
   const [errMsg, setErrMsg] = useState<string | null>(null);
   const [okMsg, setOkMsg] = useState<string | null>(null);
 
@@ -1178,6 +1185,11 @@ export function RescueTeamManagementSection() {
         </Card>
       )}
 
+      <AssignTeamToIncidentCard
+        preselectedTeamId={assigningTeamId}
+        onAssigned={() => invalidateOptimizerQueries()}
+      />
+
       <div className="grid gap-4 md:grid-cols-2">
         {teamsQuery.isLoading ? (
           <Card>
@@ -1276,6 +1288,15 @@ export function RescueTeamManagementSection() {
 
                 {canManageTeams && (
                   <div className="flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-2.5">
+                    {tm.is_active && !["deployed", "off_duty", "unavailable"].includes(tm.status) && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => setAssigningTeamId(tm.id)}
+                      >
+                        Assign Incident
+                      </Button>
+                    )}
                     <Button type="button" size="sm" variant="outline" onClick={() => startEditTeam(tm)}>
                       Edit Roster &amp; Size
                     </Button>

@@ -504,7 +504,29 @@ vi.mock("@/features/auth/AuthContext", () => ({
         created_at: "2026-12-23T00:00:00Z",
       }),
       updateEmployee: vi.fn(),
-      listRescueTeams: async () => [],
+      listRescueTeams: async () => [
+        {
+          id: "team-existing-1",
+          department_id: "11111111-1111-4111-8111-000000000001",
+          department_code: "police",
+          department_name: "Police Department",
+          team_code: "POL-QRT-01",
+          name: "Existing Alpha Squad",
+          status: "standby" as const,
+          capacity: 4,
+          active_available_members_count: 1,
+          linked_resource_id: "res-team-0",
+          linked_resource_code: "TEAM-POL-QRT-01",
+          leader_profile_id: "emp-1",
+          leader_name: "Inspector Kavya",
+          capabilities: ["crowd_control"],
+          base_location: { latitude: 17.7118, longitude: 83.3025 },
+          is_active: true,
+          members: [],
+          created_at: "2026-12-23T00:00:00Z",
+          updated_at: "2026-12-23T00:00:00Z",
+        },
+      ],
       createRescueTeam: async (payload: { team_code: string; name: string; capacity: number }) => ({
         id: "team-new-1",
         department_id: "11111111-1111-4111-8111-000000000001",
@@ -527,6 +549,45 @@ vi.mock("@/features/auth/AuthContext", () => ({
         updated_at: "2026-12-23T00:00:00Z",
       }),
       updateRescueTeam: vi.fn(),
+      assignRescueTeamMission: async (payload: { incident_id: string; rescue_team_id: string; instructions: string }) => ({
+        id: "mis-direct-1",
+        mission_code: "MIS-DIRECT-01",
+        incident_id: payload.incident_id,
+        incident_code: "INC-20261223-TEST01",
+        incident_title: "Fire Alert — Industrial Lab",
+        hazard_type: "fire" as const,
+        severity_level: "high" as const,
+        urgency_score: 75,
+        department_id: "11111111-1111-4111-8111-000000000001",
+        department_code: "police",
+        department_name: "Police Department",
+        rescue_team_id: payload.rescue_team_id,
+        rescue_team_code: "POL-QRT-01",
+        rescue_team_name: "Existing Alpha Squad",
+        resource_id: "res-team-0",
+        resource_code: "TEAM-POL-QRT-01",
+        resource_name: "Alpha Resource",
+        allocation_plan_id: null,
+        allocation_assignment_id: null,
+        mission_status: "assigned" as const,
+        priority_level: "high" as const,
+        target_location: { latitude: 17.73, longitude: 83.26 },
+        instructions: payload.instructions,
+        estimated_distance_m: 1200,
+        estimated_duration_s: 180,
+        route_source: "osrm_live",
+        completion_verified_at: null,
+        dispatched_at: "2026-12-23T01:00:00Z",
+        arrived_at: null,
+        completed_at: null,
+        created_at: "2026-12-23T01:00:00Z",
+        latest_team_location: null,
+        incident_summary: null,
+        route_geometry: null,
+        verification_notes: null,
+        updates: [],
+        supporting_teams: [],
+      }),
     },
     signInWithPassword: mockSignInWithPassword,
     refreshProfile: vi.fn(),
@@ -799,9 +860,10 @@ describe("PRAVAH Unified Departmental Portal", () => {
       </QueryClientProvider>,
     );
 
-    expect(await screen.findByText(/Inspector Kavya/i)).toBeInTheDocument();
+    expect((await screen.findAllByText(/Inspector Kavya/i)).length).toBeGreaterThan(0);
 
     fireEvent.click(screen.getByRole("button", { name: /Register Employee/i }));
+    expect(screen.getByText(/Assigned Department \(Locked to Your Dept\): Police Department/i)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(/Full Name/i), { target: { value: "Sgt. Vikram" } });
     fireEvent.change(screen.getByLabelText(/Employee \/ Badge ID/i), { target: { value: "POL-202" } });
     fireEvent.change(screen.getByLabelText(/Login Email/i), { target: { value: "vikram.pol@pravah.local" } });
@@ -819,5 +881,15 @@ describe("PRAVAH Unified Departmental Portal", () => {
     fireEvent.click(memberCheckboxes[0]);
     fireEvent.submit(screen.getByLabelText(/Team Code/i).closest("form")!);
     expect(await screen.findByText(/Rescue Team "Delta Quick Response" \(POL-DELTA-01\) created/i)).toBeInTheDocument();
+
+    // Assign existing standby team POL-QRT-01 directly to incident INC-20261223-TEST01
+    fireEvent.click(screen.getByRole("button", { name: /^Assign Incident$/i }));
+    fireEvent.change(screen.getByLabelText(/Department Incident/i), {
+      target: { value: "inc-phase2-1" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Assign Incident to Team/i }));
+    expect(
+      await screen.findByText(/Assigned POL-QRT-01 to INC-20261223-TEST01 \(MIS-DIRECT-01\)/i),
+    ).toBeInTheDocument();
   });
 });

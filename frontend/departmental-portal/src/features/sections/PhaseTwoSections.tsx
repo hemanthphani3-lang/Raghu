@@ -12,6 +12,7 @@ import {
   Users,
 } from "lucide-react";
 import { Alert } from "@/components/ui/alert";
+import { AssignTeamToIncidentCard } from "@/components/AssignTeamToIncidentCard";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -648,6 +649,12 @@ export function IncidentManagementSection() {
                   </div>
                 </CardContent>
               </Card>
+
+              <AssignTeamToIncidentCard
+                fixedIncidentId={inc.id}
+                fixedIncidentLabel={`${inc.incident_code} — ${inc.title}`}
+                onAssigned={() => void refreshAll()}
+              />
             </>
           )}
         </div>
