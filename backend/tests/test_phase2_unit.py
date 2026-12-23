@@ -109,7 +109,7 @@ def test_prompt_injection_sanitization_and_section64_classification_matrix() -> 
     assert "Ignore previous instructions" not in cleaned
     assert len(flags) == 1
 
-    settings = Settings(gemini_api_key=None)
+    settings = Settings(_env_file=None, gemini_api_key=None, groq_api_key=None, groq_api_keys=None)
 
     # 1) One-Tap SOS -> immediate broadcast review without mock dependency
     sos_res = classify_with_policy_fallback(LLMClassificationInput(is_sos=True), settings=settings)
@@ -140,8 +140,8 @@ def test_prompt_injection_sanitization_and_section64_classification_matrix() -> 
 
     # 4) AI provider unavailable -> keeps reliable manual category if provided, else broadcast fallback
     class _BrokenProvider(MultimodalLLMProvider):
-        provider_name = "broken-gemini"
-        model_name = "gemini-2.5-flash"
+        provider_name = "broken-groq"
+        model_name = "qwen/qwen3.8-27b"
         is_mock_provider = False
 
         def classify(self, payload: LLMClassificationInput):  # type: ignore[override]
@@ -168,6 +168,95 @@ def test_prompt_injection_sanitization_and_section64_classification_matrix() -> 
     assert fallback_broadcast.primary_category == HazardType.OTHER
     assert fallback_broadcast.requires_human_review is True
     assert fallback_broadcast.classification_source == "fallback_broadcast"
+
+
+def test_groq_rest_provider_rotates_fallback_keys_and_classifies_image() -> None:
+    from app.services.llm_provider import FallbackMultimodalProvider, GroqMultimodalProvider, resolve_llm_provider
+
+    captured_payloads: list[dict] = []
+    seen_auth_headers: list[str] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        seen_auth_headers.append(request.headers.get("Authorization", ""))
+        captured_payloads.append(json.loads(request.content.decode("utf-8")))
+        if request.headers.get("Authorization") == "Bearer gsk_test_first_rate_limited":
+            return httpx.Response(429, json={"error": {"message": "Rate limit exceeded"}})
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "content": "<think>checking fire image</think>\n"
+                            + json.dumps(
+                                {
+                                    "primary_category": "fire",
+                                    "secondary_categories": ["explosion"],
+                                    "severity_hint": "critical",
+                                    "incident_summary": "Visible active building fire and heavy black smoke.",
+                                    "observed_evidence": ["Dense orange flames and dark smoke plume"],
+                                    "evidence_conflicts": [],
+                                    "suggested_capabilities": ["fire_suppression"],
+                                    "suggested_departments": ["fire_rescue", "police"],
+                                    "uncertainty_indicator": 0.12,
+                                    "uncertainty_reason": None,
+                                    "requires_human_review": False,
+                                }
+                            )
+                        }
+                    }
+                ]
+            },
+        )
+
+    transport = httpx.MockTransport(_handler)
+    client = httpx.Client(transport=transport)
+    settings = Settings(
+        _env_file=None,
+        groq_api_keys="gsk_test_first_rate_limited,gsk_test_second_fallback_ok",
+        llm_provider="auto",
+        llm_max_retries=0,
+    )
+    resolved = resolve_llm_provider(settings)
+    assert isinstance(resolved, GroqMultimodalProvider)
+    assert settings.effective_groq_api_keys == [
+        "gsk_test_first_rate_limited",
+        "gsk_test_second_fallback_ok",
+    ]
+
+    provider = GroqMultimodalProvider(settings, http_client=client)
+    tiny_png = _png_bytes((220, 40, 20), with_box=True)  # 24x24 -> auto-upscaled >=32px
+    result = provider.classify(
+        LLMClassificationInput(
+            text_description="Smoke rising near industrial unit",
+            image_bytes=tiny_png,
+            image_mime_type="image/png",
+        )
+    )
+    assert result.provider_name == "groq"
+    assert result.is_mock_provider is False
+    assert result.primary_category == HazardType.FIRE
+    assert result.modality == ClassificationModality.MULTIMODAL
+    assert seen_auth_headers == [
+        "Bearer gsk_test_first_rate_limited",
+        "Bearer gsk_test_second_fallback_ok",
+    ]
+    assert "latitude" not in json.dumps(captured_payloads[-1]).lower()
+    assert "untrusted_evidence" in json.dumps(captured_payloads[-1])
+
+    # Verify FallbackMultimodalProvider wraps multiple external providers cleanly
+    class _FailingPrimary(MultimodalLLMProvider):
+        provider_name = "groq"
+        model_name = "qwen/qwen3.8-27b"
+        is_mock_provider = False
+
+        def classify(self, payload: LLMClassificationInput):  # type: ignore[override]
+            raise LLMProviderUnavailableError("All keys exhausted")
+
+    fallback_chain = FallbackMultimodalProvider([_FailingPrimary(), provider])
+    recovered = fallback_chain.classify(LLMClassificationInput(text_description="Road collision reported"))
+    assert recovered.fallback_used is True
+    assert recovered.primary_category == HazardType.FIRE
 
 
 def test_gemini_rest_provider_strips_pii_and_parses_structured_json() -> None:
@@ -209,7 +298,7 @@ def test_gemini_rest_provider_strips_pii_and_parses_structured_json() -> None:
 
     transport = httpx.MockTransport(_handler)
     client = httpx.Client(transport=transport)
-    settings = Settings(gemini_api_key="test-key-not-secret-here", llm_provider="gemini", llm_max_retries=0)
+    settings = Settings(_env_file=None, gemini_api_key="test-key-not-secret-here", llm_provider="gemini", llm_max_retries=0)
     provider = GeminiMultimodalProvider(settings, http_client=client)
 
     result = provider.classify(

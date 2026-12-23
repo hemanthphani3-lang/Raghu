@@ -2288,7 +2288,7 @@ class IncidentIntelligenceService:
                     SELECT
                         AVG(latency_ms) AS avg_latency,
                         COUNT(*) FILTER (WHERE is_mock_provider = TRUE) AS mock_cnt,
-                        COUNT(*) FILTER (WHERE is_mock_provider = FALSE AND provider_name = 'gemini') AS real_cnt
+                        COUNT(*) FILTER (WHERE is_mock_provider = FALSE AND provider_name IN ('groq', 'gemini')) AS real_cnt
                     FROM public.incident_classifications
                     """
                 )

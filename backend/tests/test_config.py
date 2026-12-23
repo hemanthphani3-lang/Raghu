@@ -99,9 +99,19 @@ def test_secret_fields_are_masked_in_repr() -> None:
         supabase_anon_key="anon-secret-token",
         supabase_publishable_key="sb_publishable_masked_check",
         supabase_secret_key="sb_secret_masked_check",
+        groq_api_key="gsk_primary_secret_masked",
+        groq_api_keys="gsk_backup_one_masked,gsk_backup_two_masked",
     )
     rendered = repr(settings)
     assert "topsecret" not in rendered
     assert "anon-secret-token" not in rendered
     assert "sb_publishable_masked_check" not in rendered
     assert "sb_secret_masked_check" not in rendered
+    assert "gsk_primary_secret_masked" not in rendered
+    assert "gsk_backup_one_masked" not in rendered
+    assert settings.effective_groq_api_keys == [
+        "gsk_primary_secret_masked",
+        "gsk_backup_one_masked",
+        "gsk_backup_two_masked",
+    ]
+    assert settings.is_real_llm_configured is True

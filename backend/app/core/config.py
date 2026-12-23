@@ -89,8 +89,13 @@ class Settings(BaseSettings):
     db_max_overflow: int = Field(default=10, ge=0, le=100)
     db_connect_timeout_seconds: int = Field(default=5, ge=1, le=60)
 
-    # Phase 2 Multimodal LLM Intelligence Engine
-    llm_provider: Literal["auto", "gemini", "mock"] = "auto"
+    # Phase 2 Multimodal LLM Intelligence Engine (Groq primary with key-pool & Gemini fallback)
+    llm_provider: Literal["auto", "groq", "gemini", "mock"] = "auto"
+    groq_api_key: SecretStr | None = None
+    groq_api_keys: SecretStr | None = None
+    groq_base_url: str = Field(default="https://api.groq.com/openai/v1", min_length=1, max_length=200)
+    groq_model: str = Field(default="qwen/qwen3.8-27b", min_length=1, max_length=120)
+    groq_text_fallback_model: str = Field(default="openai/gpt-oss-120b", min_length=1, max_length=120)
     gemini_api_key: SecretStr | None = None
     gemini_model: str = Field(default="gemini-2.5-flash", min_length=1, max_length=100)
     llm_timeout_seconds: float = Field(default=15.0, ge=1.0, le=120.0)
@@ -171,7 +176,7 @@ class Settings(BaseSettings):
             )
         return cleaned
 
-    @field_validator("supabase_url", "osrm_base_url", mode="before")
+    @field_validator("supabase_url", "osrm_base_url", "groq_base_url", mode="before")
     @classmethod
     def _validate_http_url(cls, value: object) -> str | None:
         if value is None:
@@ -189,6 +194,8 @@ class Settings(BaseSettings):
         "supabase_secret_key",
         "supabase_service_role_key",
         "supabase_jwt_secret",
+        "groq_api_key",
+        "groq_api_keys",
         "gemini_api_key",
         mode="before",
     )
@@ -196,6 +203,9 @@ class Settings(BaseSettings):
     def _empty_secret_to_none(cls, value: object) -> object:
         if value is None:
             return None
+        if isinstance(value, list):
+            joined = ",".join(str(v).strip() for v in value if str(v).strip())
+            return joined if joined else None
         raw = value.get_secret_value() if isinstance(value, SecretStr) else str(value)
         cleaned = raw.strip()
         return cleaned if cleaned else None
@@ -242,6 +252,26 @@ class Settings(BaseSettings):
         )
 
     @property
+    def effective_groq_api_keys(self) -> list[str]:
+        """Return ordered unique Groq API keys from GROQ_API_KEY and GROQ_API_KEYS."""
+        candidates: list[str] = []
+        if self.groq_api_key and self.groq_api_key.get_secret_value().strip():
+            candidates.append(self.groq_api_key.get_secret_value().strip())
+        if self.groq_api_keys and self.groq_api_keys.get_secret_value().strip():
+            raw = self.groq_api_keys.get_secret_value().strip()
+            parsed: list[str]
+            if raw.startswith("["):
+                try:
+                    loaded = json.loads(raw)
+                    parsed = [str(x).strip() for x in loaded] if isinstance(loaded, list) else []
+                except json.JSONDecodeError:
+                    parsed = [item.strip() for item in raw.replace("\n", ",").split(",")]
+            else:
+                parsed = [item.strip() for item in raw.replace("\n", ",").replace(" ", ",").split(",")]
+            candidates.extend(k for k in parsed if k)
+        return list(dict.fromkeys(candidates))
+
+    @property
     def effective_gemini_api_key(self) -> str | None:
         if self.gemini_api_key and self.gemini_api_key.get_secret_value().strip():
             return self.gemini_api_key.get_secret_value().strip()
@@ -249,7 +279,9 @@ class Settings(BaseSettings):
 
     @property
     def is_real_llm_configured(self) -> bool:
-        return self.llm_provider != "mock" and bool(self.effective_gemini_api_key)
+        return self.llm_provider != "mock" and bool(
+            self.effective_groq_api_keys or self.effective_gemini_api_key
+        )
 
 
 @lru_cache(maxsize=1)
