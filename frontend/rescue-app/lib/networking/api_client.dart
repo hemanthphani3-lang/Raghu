@@ -198,6 +198,21 @@ class RescueApiClient {
     }
   }
 
+  Future<RescueChannelItem> ensureDepartmentChannel({String? name}) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/api/v1/coordination/channels/ensure',
+        data: {
+          'channel_type': 'department_internal',
+          'name': ?name,
+        },
+      );
+      return RescueChannelItem.fromJson(res.data ?? <String, dynamic>{});
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
   Future<RescueChannelItem> ensureTacticalChannel({
     required String missionId,
     required String incidentId,
@@ -252,6 +267,14 @@ class RescueApiClient {
       return RescueMessageItem.fromJson(res.data ?? <String, dynamic>{});
     } on DioException catch (e) {
       throw _mapError(e);
+    }
+  }
+
+  Future<void> markChannelRead(String channelId) async {
+    try {
+      await _dio.post<void>('/api/v1/coordination/channels/$channelId/read');
+    } on DioException catch (_) {
+      // Non-blocking read receipt sync
     }
   }
 

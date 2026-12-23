@@ -750,7 +750,7 @@ export function CommunicationSection() {
             <CardHeader className="pb-2">
               <CardTitle className="flex items-center gap-1.5 text-sm">
                 <MessageSquare className="h-4 w-4 text-indigo-600" />
-                Incident War Rooms &amp; Multi-Dept Rooms ({groupChannels.length})
+                Dispatch, Tactical &amp; War Rooms ({groupChannels.length})
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-2 text-xs">

@@ -2334,12 +2334,89 @@ class Phase4OperationsService:
             {"cid": channel_id, "dids": clean_ids},
         )
 
+    def _ensure_department_internal_channel(
+        self,
+        conn: Connection,
+        *,
+        principal: AuthenticatedPrincipal,
+        custom_name: str | None = None,
+    ) -> UUID | None:
+        if principal.department_id is None:
+            return None
+
+        dept_code = (principal.department_code or "").strip().lower()
+        dept_short = principal.department_short_name or principal.department_name
+        if not dept_code or not dept_short:
+            drow = conn.execute(
+                text("SELECT code, short_name, name FROM public.departments WHERE id = :did"),
+                {"did": principal.department_id},
+            ).mappings().first()
+            if drow is not None:
+                dept_code = dept_code or str(drow["code"]).strip().lower()
+                dept_short = dept_short or str(drow["short_name"] or drow["name"])
+
+        if not dept_code:
+            dept_code = str(principal.department_id)[:8]
+        label = (dept_short or dept_code.upper()).strip()
+        channel_code = f"dept-{dept_code}"
+        channel_name = custom_name or f"{label} Command & Dispatch Room"
+
+        dept_ch_id = conn.execute(
+            text(
+                """
+                INSERT INTO public.communication_channels (
+                    channel_code, name, channel_type, created_by_profile_id
+                )
+                VALUES (
+                    :ccode, :cname, CAST('department_internal' AS public.channel_type), :actor
+                )
+                ON CONFLICT (channel_code) DO NOTHING
+                RETURNING id
+                """
+            ),
+            {"ccode": channel_code, "cname": channel_name, "actor": principal.profile_id},
+        ).scalar_one_or_none()
+        if dept_ch_id is None:
+            dept_ch_id = conn.execute(
+                text("SELECT id FROM public.communication_channels WHERE channel_code = :ccode"),
+                {"ccode": channel_code},
+            ).scalar_one_or_none()
+        if dept_ch_id is None:
+            return None
+
+        conn.execute(
+            text(
+                """
+                INSERT INTO public.channel_memberships (channel_id, profile_id, department_id, member_role)
+                VALUES (:cid, :pid, :did, CAST('member' AS public.channel_member_role))
+                ON CONFLICT (channel_id, profile_id) DO NOTHING
+                """
+            ),
+            {"cid": dept_ch_id, "pid": principal.profile_id, "did": principal.department_id},
+        )
+        self._enroll_department_profiles(conn, channel_id=dept_ch_id, department_ids=[principal.department_id])
+        return dept_ch_id
+
     def _can_access_channel(
         self, conn: Connection, *, channel_row: Any, principal: AuthenticatedPrincipal
     ) -> bool:
         if principal.role_code == "system_admin":
             return True
         if principal.scope not in (RoleScope.DEPARTMENT, RoleScope.RESCUE):
+            return False
+
+        ccode = str(channel_row.get("channel_code") or "")
+        ctype = channel_row["channel_type"]
+        own_internal_code = (
+            f"dept-{(principal.department_code or '').strip().lower()}"
+            if principal.department_code
+            else None
+        )
+        if ctype == "department_internal" and principal.department_id is not None:
+            if own_internal_code and ccode.lower() == own_internal_code:
+                return True
+
+        if principal.scope == RoleScope.RESCUE and ctype == "interdepartmental":
             return False
 
         is_member = conn.execute(
@@ -2351,9 +2428,15 @@ class Phase4OperationsService:
         if is_member is not None:
             return True
 
-        ccode = str(channel_row.get("channel_code") or "")
-        ctype = channel_row["channel_type"]
         if principal.scope == RoleScope.DEPARTMENT:
+            if ctype == "department_internal" and principal.department_id is not None:
+                dept_member = conn.execute(
+                    text(
+                        "SELECT 1 FROM public.channel_memberships WHERE channel_id = :cid AND department_id = :did LIMIT 1"
+                    ),
+                    {"cid": channel_row["id"], "did": principal.department_id},
+                ).first()
+                return dept_member is not None
             if ccode.startswith("DEPT-DM-"):
                 if principal.department_id is None:
                     return False
@@ -2443,15 +2526,39 @@ class Phase4OperationsService:
             elif payload.channel_type == ChannelType.MISSION_TACTICAL and payload.mission_id:
                 channel_code = f"MIS-TAC-{str(payload.mission_id)}"
                 mis = conn.execute(
-                    text("SELECT mission_code, incident_id, department_id FROM public.rescue_missions WHERE id = :mid"),
+                    text(
+                        "SELECT mission_code, incident_id, department_id, rescue_team_id FROM public.rescue_missions WHERE id = :mid"
+                    ),
                     {"mid": payload.mission_id},
                 ).mappings().first()
                 if mis is None:
                     raise NotFoundError("Rescue mission not found.")
+                if principal.scope == RoleScope.RESCUE:
+                    if (
+                        principal.assigned_rescue_team is None
+                        or mis["rescue_team_id"] != principal.assigned_rescue_team.id
+                    ) and mis["department_id"] != principal.department_id:
+                        raise ForbiddenError("Rescue personnel can only access tactical channels for their assigned missions.")
                 ch_name = payload.name or f"{mis['mission_code']} Tactical Radio"
                 payload_inc_id = mis["incident_id"]
                 if mis["department_id"]:
                     enroll_depts.append(mis["department_id"])
+            elif payload.channel_type == ChannelType.DEPARTMENT_INTERNAL:
+                if principal.department_id is None:
+                    raise ForbiddenError("Department membership is required for department internal dispatch channels.")
+                dept_code = (principal.department_code or "").strip().lower()
+                dept_short = principal.department_short_name or principal.department_name
+                if not dept_code or not dept_short:
+                    drow = conn.execute(
+                        text("SELECT code, short_name, name FROM public.departments WHERE id = :did"),
+                        {"did": principal.department_id},
+                    ).mappings().first()
+                    if drow is not None:
+                        dept_code = dept_code or str(drow["code"]).strip().lower()
+                        dept_short = dept_short or str(drow["short_name"] or drow["name"])
+                channel_code = f"dept-{dept_code or str(principal.department_id)[:8]}"
+                ch_name = payload.name or f"{(dept_short or dept_code.upper()).strip()} Command & Dispatch Room"
+                payload_inc_id = payload.incident_id
             elif payload.channel_type == ChannelType.INTERDEPARTMENTAL and payload.target_department_id and principal.department_id:
                 if payload.target_department_id == principal.department_id:
                     raise ValidationFailedError("Select another active department for direct interdepartmental messaging.")
@@ -2573,6 +2680,9 @@ class Phase4OperationsService:
 
         engine = self._require_engine()
         with engine.begin() as conn:
+            if principal.scope in (RoleScope.DEPARTMENT, RoleScope.RESCUE) and principal.department_id is not None:
+                self._ensure_department_internal_channel(conn, principal=principal)
+
             # Ensure global interdepartmental ops room exists and caller is enrolled in org/DM channels
             if principal.scope == RoleScope.DEPARTMENT:
                 existing_ops = conn.execute(
@@ -2618,6 +2728,62 @@ class Phase4OperationsService:
                         ),
                         {"pid": principal.profile_id, "did": principal.department_id},
                     )
+            elif principal.scope == RoleScope.RESCUE and principal.assigned_rescue_team is not None:
+                active_missions = conn.execute(
+                    text(
+                        """
+                        SELECT id, mission_code, incident_id, department_id
+                        FROM public.rescue_missions
+                        WHERE rescue_team_id = :tid
+                          AND mission_status::text IN ('assigned', 'acknowledged', 'en_route', 'on_scene', 'in_progress')
+                        ORDER BY COALESCE(dispatched_at, created_at) DESC
+                        LIMIT 10
+                        """
+                    ),
+                    {"tid": principal.assigned_rescue_team.id},
+                ).mappings().all()
+                for am in active_missions:
+                    tcode = f"MIS-TAC-{am['id']}"
+                    tname = f"{am['mission_code']} Tactical Radio"
+                    tcid = conn.execute(
+                        text(
+                            """
+                            INSERT INTO public.communication_channels (
+                                channel_code, name, channel_type, incident_id, mission_id, created_by_profile_id
+                            )
+                            VALUES (
+                                :cc, :cname, CAST('mission_tactical' AS public.channel_type), :iid, :mid, :actor
+                            )
+                            ON CONFLICT (channel_code) DO NOTHING
+                            RETURNING id
+                            """
+                        ),
+                        {
+                            "cc": tcode,
+                            "cname": tname,
+                            "iid": am["incident_id"],
+                            "mid": am["id"],
+                            "actor": principal.profile_id,
+                        },
+                    ).scalar_one_or_none()
+                    if tcid is None:
+                        tcid = conn.execute(
+                            text("SELECT id FROM public.communication_channels WHERE channel_code = :cc"),
+                            {"cc": tcode},
+                        ).scalar_one_or_none()
+                    if tcid is not None:
+                        conn.execute(
+                            text(
+                                """
+                                INSERT INTO public.channel_memberships (channel_id, profile_id, department_id, member_role)
+                                VALUES (:cid, :pid, :did, CAST('member' AS public.channel_member_role))
+                                ON CONFLICT (channel_id, profile_id) DO NOTHING
+                                """
+                            ),
+                            {"cid": tcid, "pid": principal.profile_id, "did": principal.department_id},
+                        )
+                        if am["department_id"]:
+                            self._enroll_department_profiles(conn, channel_id=tcid, department_ids=[am["department_id"]])
 
             rows = conn.execute(
                 text(

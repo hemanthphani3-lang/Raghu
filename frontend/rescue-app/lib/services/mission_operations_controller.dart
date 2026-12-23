@@ -186,6 +186,10 @@ class RescueOperationsNotifier extends StateNotifier<RescueOperationsState> {
     }
   }
 
+  void setChannels(List<RescueChannelItem> channels) {
+    state = state.copyWith(channels: channels);
+  }
+
   Future<void> selectMission(String missionId) async {
     try {
       final det = await _api.fetchMissionDetail(missionId);

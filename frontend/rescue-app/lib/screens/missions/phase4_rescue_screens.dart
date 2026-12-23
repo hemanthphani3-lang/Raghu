@@ -5,9 +5,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/theme/pravah_theme.dart';
 import '../../models/rescue_models.dart';
+import '../../services/rescue_services.dart';
 import '../../state/providers.dart';
 
 Color _statusColor(String status) {
@@ -828,82 +830,263 @@ class DeptCommunicationScreen extends ConsumerStatefulWidget {
 
 class _DeptCommunicationScreenState extends ConsumerState<DeptCommunicationScreen> {
   String? _channelId;
+  List<RescueChannelItem> _channels = const [];
   List<RescueMessageItem> _messages = const [];
   final _msgCtrl = TextEditingController();
+  final _scrollCtrl = ScrollController();
   bool _loading = false;
+  bool _sending = false;
+  String? _errorMessage;
   Timer? _pollTimer;
+  RealtimeChannel? _rtChannel;
 
   @override
   void initState() {
     super.initState();
+    _channels = ref.read(rescueOperationsProvider).channels;
     Future.microtask(_bootstrapChannel);
-    _pollTimer = Timer.periodic(const Duration(seconds: 6), (_) => _loadMessages());
+    _pollTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (_channelId != null) {
+        unawaited(_loadMessages(silent: true));
+      }
+    });
+    _subscribeRealtime();
+  }
+
+  void _subscribeRealtime() {
+    final sb = SupabaseBootstrap.clientOrNull;
+    if (sb == null) return;
+    _rtChannel = sb
+        .channel('rescue-comms-${DateTime.now().millisecondsSinceEpoch}')
+        .onPostgresChanges(
+          event: PostgresChangeEvent.insert,
+          schema: 'public',
+          table: 'messages',
+          callback: (payload) {
+            final cid = payload.newRecord['channel_id']?.toString();
+            if (mounted && cid != null && cid == _channelId) {
+              unawaited(_loadMessages(markRead: true, silent: true));
+            }
+          },
+        )
+        .subscribe();
   }
 
   @override
   void dispose() {
     _pollTimer?.cancel();
+    final rt = _rtChannel;
+    if (rt != null) {
+      unawaited(SupabaseBootstrap.clientOrNull?.removeChannel(rt) ?? Future<void>.value());
+    }
+    _scrollCtrl.dispose();
     _msgCtrl.dispose();
     super.dispose();
+  }
+
+  void _scrollToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _scrollCtrl.hasClients) {
+        _scrollCtrl.animateTo(
+          _scrollCtrl.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOut,
+        );
+      }
+    });
   }
 
   Future<void> _bootstrapChannel() async {
     final ops = ref.read(rescueOperationsProvider);
     final api = ref.read(rescueApiClientProvider);
     final mission = ops.selectedMission ?? ops.missions.firstOrNull;
-    setState(() => _loading = true);
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _errorMessage = null;
+      });
+    }
+
     try {
-      String? targetId = ops.channels.firstOrNull?.id;
-      if (mission != null) {
-        final ch = await api.ensureTacticalChannel(
-          missionId: mission.id,
-          incidentId: mission.incidentId,
-          name: 'Tactical · ${mission.missionCode}',
-        );
-        targetId = ch.id;
+      final ensured = <RescueChannelItem>[];
+      RescueChannelItem? deptCh;
+      RescueChannelItem? tacticalCh;
+
+      try {
+        deptCh = await api.ensureDepartmentChannel();
+        if (deptCh.id.isNotEmpty) ensured.add(deptCh);
+      } on AppApiException catch (e) {
+        if (mounted) _errorMessage = '${e.message} (${e.code})';
       }
-      if (targetId != null) {
-        _channelId = targetId;
-        await _loadMessages();
+
+      if (mission != null) {
+        try {
+          tacticalCh = await api.ensureTacticalChannel(
+            missionId: mission.id,
+            incidentId: mission.incidentId,
+            name: 'Tactical · ${mission.missionCode}',
+          );
+          if (tacticalCh.id.isNotEmpty) ensured.add(tacticalCh);
+        } on AppApiException catch (e) {
+          _errorMessage ??= '${e.message} (${e.code})';
+        }
+      }
+
+      List<RescueChannelItem> fetched = const [];
+      try {
+        fetched = await api.fetchChannels();
+      } on AppApiException catch (e) {
+        _errorMessage ??= '${e.message} (${e.code})';
+      }
+
+      final byId = <String, RescueChannelItem>{};
+      for (final ch in [...fetched, ...ensured, ...ops.channels]) {
+        if (ch.id.isNotEmpty) {
+          byId.putIfAbsent(ch.id, () => ch);
+        }
+      }
+      final merged = byId.values.toList(growable: false);
+
+      final String? nextChannelId = (_channelId != null && byId.containsKey(_channelId))
+          ? _channelId
+          : (tacticalCh?.id.isNotEmpty == true
+              ? tacticalCh!.id
+              : (deptCh?.id.isNotEmpty == true ? deptCh!.id : merged.firstOrNull?.id));
+
+      if (mounted) {
+        setState(() {
+          _channels = merged;
+          _channelId = nextChannelId;
+          if (nextChannelId != null && merged.isNotEmpty) {
+            _errorMessage = null;
+          }
+        });
+      }
+      if (merged.isNotEmpty) {
+        ref.read(rescueOperationsProvider.notifier).setChannels(merged);
+      }
+
+      if (nextChannelId != null) {
+        await _loadMessages(markRead: true);
+      } else if (mounted && _errorMessage == null) {
+        setState(() {
+          _errorMessage = 'No department dispatch or tactical channel could be opened for this account.';
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _errorMessage = e.toString());
       }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
   }
 
-  Future<void> _loadMessages() async {
+  Future<void> _loadMessages({bool markRead = false, bool silent = false}) async {
     final cid = _channelId;
     if (cid == null) return;
+    final api = ref.read(rescueApiClientProvider);
     try {
-      final msgs = await ref.read(rescueApiClientProvider).fetchChannelMessages(cid);
-      if (mounted) setState(() => _messages = msgs);
-    } catch (_) {}
+      final msgs = await api.fetchChannelMessages(cid);
+      final prevLen = _messages.length;
+      if (mounted) {
+        setState(() {
+          _messages = msgs;
+          if (!silent) _errorMessage = null;
+        });
+      }
+      if (msgs.length > prevLen) {
+        _scrollToBottom();
+      }
+      if (markRead) {
+        await api.markChannelRead(cid);
+      }
+    } on AppApiException catch (e) {
+      if (!silent && mounted) {
+        setState(() => _errorMessage = '${e.message} (${e.code})');
+      }
+    } catch (e) {
+      if (!silent && mounted) {
+        setState(() => _errorMessage = 'Failed to load messages: $e');
+      }
+    }
   }
 
   Future<void> _send() async {
-    final cid = _channelId;
     final body = _msgCtrl.text.trim();
-    if (cid == null || body.isEmpty) return;
-    await ref.read(rescueApiClientProvider).sendChannelMessage(cid, body: body);
-    _msgCtrl.clear();
-    await _loadMessages();
+    if (body.isEmpty || _sending) return;
+    if (_channelId == null) {
+      await _bootstrapChannel();
+    }
+    final cid = _channelId;
+    if (cid == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('No active communication channel available yet.')),
+        );
+      }
+      return;
+    }
+
+    setState(() {
+      _sending = true;
+      _errorMessage = null;
+    });
+    try {
+      await ref.read(rescueApiClientProvider).sendChannelMessage(cid, body: body);
+      _msgCtrl.clear();
+      await _loadMessages(markRead: true);
+    } on AppApiException catch (e) {
+      if (mounted) {
+        setState(() => _errorMessage = '${e.message} (${e.code})');
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Send failed: ${e.message}')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _errorMessage = 'Failed to send message: $e');
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Send failed: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final channels = ref.watch(rescueOperationsProvider).channels;
+    final providerChannels = ref.watch(rescueOperationsProvider).channels;
+    final channels = _channels.isNotEmpty ? _channels : providerChannels;
+    final activeChannel = channels.where((c) => c.id == _channelId).firstOrNull;
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Department & Mission Comms'),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Department & Mission Comms', style: TextStyle(fontSize: 16)),
+            if (activeChannel != null)
+              Text(
+                '${activeChannel.name} · ${activeChannel.channelType.replaceAll('_', ' ')}',
+                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w400),
+              ),
+          ],
+        ),
         actions: [
-          IconButton(onPressed: _loadMessages, icon: const Icon(Icons.refresh)),
+          IconButton(
+            onPressed: _bootstrapChannel,
+            tooltip: 'Sync channels and messages',
+            icon: const Icon(Icons.refresh),
+          ),
         ],
       ),
       body: Column(
         children: [
           if (channels.isNotEmpty)
             SizedBox(
-              height: 48,
+              height: 50,
               child: ListView(
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -912,11 +1095,18 @@ class _DeptCommunicationScreenState extends ConsumerState<DeptCommunicationScree
                       (c) => Padding(
                         padding: const EdgeInsets.only(right: 8),
                         child: ChoiceChip(
-                          label: Text(c.name, style: const TextStyle(fontSize: 11)),
+                          label: Text(
+                            c.unreadCount > 0 ? '${c.name} (${c.unreadCount})' : c.name,
+                            style: const TextStyle(fontSize: 11),
+                          ),
                           selected: _channelId == c.id,
                           onSelected: (_) {
-                            setState(() => _channelId = c.id);
-                            _loadMessages();
+                            setState(() {
+                              _channelId = c.id;
+                              _messages = const [];
+                              _errorMessage = null;
+                            });
+                            unawaited(_loadMessages(markRead: true));
                           },
                         ),
                       ),
@@ -924,26 +1114,73 @@ class _DeptCommunicationScreenState extends ConsumerState<DeptCommunicationScree
                     .toList(),
               ),
             ),
+          if (_errorMessage != null)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: Colors.red.shade50,
+                border: Border.all(color: Colors.red.shade200),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.error_outline, size: 18, color: Colors.red.shade700),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _errorMessage!,
+                      style: TextStyle(color: Colors.red.shade800, fontSize: 12),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _bootstrapChannel,
+                    child: const Text('Retry'),
+                  ),
+                ],
+              ),
+            ),
           Expanded(
             child: _loading
                 ? const Center(child: CircularProgressIndicator())
-                : ListView.builder(
-                    padding: const EdgeInsets.all(12),
-                    itemCount: _messages.length,
-                    itemBuilder: (_, idx) {
-                      final m = _messages[idx];
-                      return Card(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        child: ListTile(
-                          title: Text(
-                            '${m.senderName ?? "Command"} ${m.senderDepartmentCode != null ? "(${m.senderDepartmentCode!.toUpperCase()})" : ""}',
-                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
+                : _messages.isEmpty
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Text(
+                            activeChannel != null
+                                ? 'No messages yet in ${activeChannel.name}.\nSend a message below to reach department dispatch.'
+                                : 'Tap Retry to connect to your department dispatch channel.',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(color: RescueColors.slate500, fontSize: 13),
                           ),
-                          subtitle: Text('${m.body}\n${m.sentAt}', style: const TextStyle(fontSize: 12)),
                         ),
-                      );
-                    },
-                  ),
+                      )
+                    : ListView.builder(
+                        controller: _scrollCtrl,
+                        padding: const EdgeInsets.all(12),
+                        itemCount: _messages.length,
+                        itemBuilder: (_, idx) {
+                          final m = _messages[idx];
+                          final deptSuffix = m.senderDepartmentCode != null
+                              ? ' (${m.senderDepartmentCode!.toUpperCase()})'
+                              : '';
+                          return Card(
+                            margin: const EdgeInsets.only(bottom: 8),
+                            child: ListTile(
+                              title: Text(
+                                '${m.senderName ?? "Command"}$deptSuffix',
+                                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
+                              ),
+                              subtitle: Text(
+                                '${m.body}\n${m.sentAt}',
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
           ),
           SafeArea(
             child: Padding(
@@ -953,11 +1190,25 @@ class _DeptCommunicationScreenState extends ConsumerState<DeptCommunicationScree
                   Expanded(
                     child: TextField(
                       controller: _msgCtrl,
-                      decoration: const InputDecoration(hintText: 'Message department dispatch...'),
+                      enabled: !_sending,
+                      textInputAction: TextInputAction.send,
+                      onSubmitted: (_) => unawaited(_send()),
+                      decoration: const InputDecoration(
+                        hintText: 'Message department dispatch...',
+                      ),
                     ),
                   ),
                   const SizedBox(width: 8),
-                  FilledButton(onPressed: _send, child: const Icon(Icons.send)),
+                  FilledButton(
+                    onPressed: _sending ? null : () => unawaited(_send()),
+                    child: _sending
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          )
+                        : const Icon(Icons.send),
+                  ),
                 ],
               ),
             ),
