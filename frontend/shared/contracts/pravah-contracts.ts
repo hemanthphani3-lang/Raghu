@@ -1221,5 +1221,271 @@ export interface Phase3AnalyticsSummaryResponse {
   measured_accuracy_disclaimer: string;
 }
 
+// ---------------------------------------------------------------------------
+// Phase 4 Operational Deployment, Tracking, GIS, Coordination & Closure Types
+// ---------------------------------------------------------------------------
+
+export interface AuthorizedMissionBrief {
+  mission_id: UUID;
+  mission_code: string;
+  incident_id: UUID;
+  incident_code: string | null;
+  resource_id: UUID | null;
+  resource_code: string | null;
+  rescue_team_id: UUID | null;
+  rescue_team_code: string | null;
+  mission_status: MissionStatus;
+  route_source: string | null;
+  estimated_distance_m: number | null;
+  estimated_duration_s: number | null;
+}
+
+export interface PlanDeploymentAuthorizeResponse {
+  allocation_plan_id: UUID;
+  authorized_by_profile_id: UUID;
+  department_id: UUID | null;
+  missions_created: AuthorizedMissionBrief[];
+  already_dispatched_assignment_ids: UUID[];
+  skipped_conflicts: string[];
+  reoptimization_triggered: boolean;
+  authorized_at: UTCDatetime;
+}
+
+export interface TeamLocationSnapshotResponse {
+  rescue_team_id: UUID | null;
+  team_code: string | null;
+  team_name: string | null;
+  mission_id: UUID | null;
+  location: GeoPoint;
+  accuracy_m: number | null;
+  heading_deg: number | null;
+  speed_mps: number | null;
+  recorded_at: UTCDatetime;
+  age_seconds: number;
+  is_stale: boolean;
+}
+
+export interface MissionUpdateItemResponse {
+  id: UUID;
+  mission_id: UUID;
+  updated_by_profile_id: UUID | null;
+  status_from: MissionStatus | null;
+  status_to: MissionStatus;
+  summary: string;
+  casualties_assisted: number | null;
+  field_notes: Record<string, unknown>;
+  recorded_at: UTCDatetime;
+}
+
+export interface Phase4MissionSummaryResponse {
+  id: UUID;
+  mission_code: string;
+  incident_id: UUID;
+  incident_code: string | null;
+  incident_title: string | null;
+  hazard_type: HazardType | null;
+  severity_level: SeverityLevel | null;
+  urgency_score: number | null;
+  department_id: UUID;
+  department_code: string | null;
+  department_name: string | null;
+  rescue_team_id: UUID | null;
+  rescue_team_code: string | null;
+  rescue_team_name: string | null;
+  resource_id: UUID | null;
+  resource_code: string | null;
+  resource_name: string | null;
+  allocation_plan_id: UUID | null;
+  allocation_assignment_id: UUID | null;
+  mission_status: MissionStatus;
+  priority_level: PriorityLevel;
+  target_location: GeoPoint;
+  instructions: string | null;
+  estimated_distance_m: number | null;
+  estimated_duration_s: number | null;
+  route_source: string | null;
+  completion_verified_at: UTCDatetime | null;
+  dispatched_at: UTCDatetime | null;
+  arrived_at: UTCDatetime | null;
+  completed_at: UTCDatetime | null;
+  created_at: UTCDatetime;
+  latest_team_location: TeamLocationSnapshotResponse | null;
+}
+
+export interface Phase4MissionDetailResponse extends Phase4MissionSummaryResponse {
+  incident_summary: string | null;
+  route_geometry: Record<string, unknown> | null;
+  verification_notes: string | null;
+  updates: MissionUpdateItemResponse[];
+  supporting_teams: TeamLocationSnapshotResponse[];
+}
+
+export interface IncidentClosureResponse {
+  incident_id: UUID;
+  incident_code: string;
+  status: string;
+  closed_by_profile_id: UUID;
+  closed_at: UTCDatetime;
+  closure_notes: string;
+  released_resources_count: number;
+  reoptimization_triggered: boolean;
+}
+
+export interface ChannelOverviewResponse {
+  id: UUID;
+  channel_code: string;
+  name: string;
+  channel_type: ChannelType;
+  incident_id: UUID | null;
+  mission_id: UUID | null;
+  unread_count: number;
+  last_message_preview: string | null;
+  last_message_at: UTCDatetime | null;
+  created_at: UTCDatetime;
+}
+
+export interface EnrichedMessageResponse {
+  id: UUID;
+  channel_id: UUID;
+  sender_profile_id: UUID | null;
+  sender_name: string | null;
+  sender_department_id: UUID | null;
+  sender_department_code: string | null;
+  sender_department_name: string | null;
+  reply_to_message_id: UUID | null;
+  message_type: MessageType;
+  body: string;
+  metadata: Record<string, unknown>;
+  sent_at: UTCDatetime;
+}
+
+export interface Phase4ResourceRequestResponse {
+  id: UUID;
+  incident_id: UUID;
+  incident_code: string | null;
+  requesting_department_id: UUID;
+  requesting_department_code: string | null;
+  requesting_department_name: string | null;
+  target_department_id: UUID;
+  target_department_code: string | null;
+  target_department_name: string | null;
+  requested_capability_code: string;
+  requested_quantity: number;
+  approved_quantity: number | null;
+  assigned_resource_id: UUID | null;
+  assigned_resource_code: string | null;
+  priority_level: PriorityLevel;
+  request_status: ResourceRequestStatus;
+  transfer_status: string;
+  is_temporary_transfer: boolean;
+  justification: string | null;
+  response_notes: string | null;
+  requested_at: UTCDatetime;
+  responded_at: UTCDatetime | null;
+  released_at: UTCDatetime | null;
+}
+
+export interface Phase4ExternalRequestResponse {
+  id: UUID;
+  incident_id: UUID;
+  incident_code: string | null;
+  requesting_department_id: UUID;
+  requesting_department_name: string | null;
+  external_agency_name: string;
+  external_agency_type: ExternalAgencyType;
+  requested_capability_code: string;
+  requested_quantity: number;
+  confirmed_quantity: number;
+  request_status: ExternalRequestStatus;
+  external_reference_code: string | null;
+  added_resource_id: UUID | null;
+  notes: string | null;
+  confirmed_at: UTCDatetime | null;
+  created_at: UTCDatetime;
+}
+
+export interface ResourceAvailabilityHistoryItem {
+  id: UUID;
+  resource_id: UUID;
+  incident_id: UUID | null;
+  allocation_plan_id: UUID | null;
+  availability_state: string;
+  quantity: number;
+  is_active: boolean;
+  notes: string | null;
+  valid_from: UTCDatetime;
+  valid_until: UTCDatetime | null;
+}
+
+export interface MapIncidentMarker {
+  incident_id: UUID;
+  incident_code: string;
+  title: string;
+  hazard_type: HazardType;
+  severity_level: SeverityLevel;
+  status: string;
+  urgency_score: number | null;
+  report_count: number;
+  location: GeoPoint;
+  primary_department_code: string | null;
+  outside_city_boundary: boolean;
+}
+
+export interface MapResourceMarker {
+  resource_id: UUID;
+  resource_code: string;
+  name: string;
+  resource_type: string;
+  status: string;
+  owner_department_code: string;
+  available_quantity: number;
+  total_quantity: number;
+  location: GeoPoint;
+  is_simulated: boolean;
+}
+
+export interface MapRouteFeature {
+  mission_id: UUID;
+  mission_code: string;
+  incident_id: UUID;
+  rescue_team_code: string | null;
+  mission_status: MissionStatus;
+  route_source: string | null;
+  estimated_distance_m: number | null;
+  estimated_duration_s: number | null;
+  route_geometry: Record<string, unknown> | null;
+}
+
+export interface DepartmentalMapLayersResponse {
+  map_engine: "maplibre";
+  tile_attribution: string;
+  viewport_center: GeoPoint;
+  incidents: MapIncidentMarker[];
+  resources: MapResourceMarker[];
+  rescue_teams: TeamLocationSnapshotResponse[];
+  routes: MapRouteFeature[];
+  generated_at: UTCDatetime;
+}
+
+export interface Phase4AnalyticsSummaryResponse {
+  active_missions_count: number;
+  completed_missions_count: number;
+  verified_missions_count: number;
+  aborted_unable_missions_count: number;
+  mission_status_distribution: Array<{ status: string; count: number }>;
+  avg_dispatch_to_arrival_minutes: number | null;
+  avg_dispatch_to_completion_minutes: number | null;
+  assistance_requests_total: number;
+  approved_transfers_total: number;
+  released_transfers_total: number;
+  external_requests_total: number;
+  confirmed_external_requests_total: number;
+  plan_reviews_approved_total: number;
+  plan_reviews_rejected_total: number;
+  incidents_resolved_or_closed_total: number;
+  privacy_notice: string;
+  generated_at: UTCDatetime;
+}
+
 
 

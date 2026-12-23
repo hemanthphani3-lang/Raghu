@@ -443,6 +443,20 @@ vi.mock("@/features/auth/AuthContext", () => ({
         creates_rescue_mission: false,
         reviewed_at: "2026-12-23T00:18:00Z",
       }),
+      getDepartmentalMapLayers: async () => ({
+        map_engine: "maplibre" as const,
+        tile_attribution: "© OpenStreetMap contributors",
+        viewport_center: { latitude: 17.721512, longitude: 83.301284 },
+        incidents: [],
+        resources: [],
+        rescue_teams: [],
+        routes: [],
+        generated_at: "2026-12-23T00:18:00Z",
+      }),
+      listResourceRequests: async () => [],
+      listExternalRequests: async () => [],
+      listMissions: async () => [],
+      listChannels: async () => [],
     },
     signInWithPassword: mockSignInWithPassword,
     refreshProfile: vi.fn(),
@@ -573,8 +587,8 @@ describe("PRAVAH Unified Departmental Portal", () => {
         <GeospatialMonitoringSection />
       </QueryClientProvider>,
     );
-    expect(await screen.findByText(/Departmental MapLibre GL JS Foundation/i)).toBeInTheDocument();
-    expect(screen.getByText(/Rescue team locations/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Geospatial GIS Operations Map/i)).toBeInTheDocument();
+    expect(screen.getByText(/Correct Incident Coordinates/i)).toBeInTheDocument();
   });
 
   it("renders Phase 2 Incident Management Inbox with auto-notified Police rule and Claim control", async () => {

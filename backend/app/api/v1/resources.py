@@ -6,7 +6,11 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, status
 
-from app.api.deps import get_allocation_service, get_resource_service
+from app.api.deps import (
+    get_allocation_service,
+    get_phase4_operations_service,
+    get_resource_service,
+)
 from app.auth.dependencies import require_any_capability, require_capability
 from app.auth.types import AuthenticatedPrincipal
 from app.schemas.common import ResourceStatus
@@ -17,7 +21,9 @@ from app.schemas.phase3 import (
     ResourceInventoryItemResponse,
     ResourceUpdateRequest,
 )
+from app.schemas.phase4 import ResourceAvailabilityHistoryItem
 from app.services.allocation_service import AllocationOptimizationService
+from app.services.phase4_operations_service import Phase4OperationsService
 from app.services.resource_service import ResourceInventoryService
 
 router = APIRouter(prefix="/resources", tags=["resources-and-demands"])
@@ -94,6 +100,21 @@ def update_resource(
             include_simulated=True,
         )
     return updated
+
+
+@router.get(
+    "/{resource_id}/history",
+    response_model=list[ResourceAvailabilityHistoryItem],
+    summary="Retrieve reservation, deployment, and release history ledger for an own-department resource",
+)
+def list_resource_history(
+    resource_id: UUID,
+    principal: AuthenticatedPrincipal = Depends(
+        require_any_capability("resource:read_department", "resource:read_all")
+    ),
+    phase4_service: Phase4OperationsService = Depends(get_phase4_operations_service),
+) -> list[ResourceAvailabilityHistoryItem]:
+    return phase4_service.list_resource_history(resource_id=resource_id, principal=principal)
 
 
 @router.get(

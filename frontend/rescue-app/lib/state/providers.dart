@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../auth/auth_controller.dart';
 import '../models/rescue_models.dart';
 import '../networking/api_client.dart';
+import '../services/mission_operations_controller.dart';
+import '../services/rescue_offline_store.dart';
 import '../services/rescue_services.dart';
 
 final rescueSecureStorageProvider = Provider<RescueSecureStorageService>(
@@ -13,8 +15,8 @@ final rescueConnectivityServiceProvider = Provider<RescueConnectivityService>(
   (ref) => RescueConnectivityService(),
 );
 
-final rescueTelemetryBoundaryProvider = Provider<RescueLocationTelemetryBoundary>(
-  (ref) => PhaseTwoTelemetryPlaceholder(),
+final rescueOfflineStoreProvider = Provider<RescueOfflineStore>(
+  (ref) => RescueOfflineStore(),
 );
 
 final rescueApiClientProvider = Provider<RescueApiClient>((ref) {
@@ -32,6 +34,23 @@ final rescueAuthRepositoryProvider = Provider<RescueAuthRepository>((ref) {
 
 final rescueAuthProvider = StateNotifierProvider<RescueAuthNotifier, RescueAuthState>((ref) {
   return RescueAuthNotifier(ref.read(rescueAuthRepositoryProvider));
+});
+
+final rescueOperationsProvider =
+    StateNotifierProvider<RescueOperationsNotifier, RescueOperationsState>((ref) {
+  final notifier = RescueOperationsNotifier(
+    api: ref.read(rescueApiClientProvider),
+    offlineStore: ref.read(rescueOfflineStoreProvider),
+    connectivity: ref.read(rescueConnectivityServiceProvider),
+  );
+  ref.listen<RescueAuthState>(rescueAuthProvider, (_, next) {
+    if (!next.isAuthorized) {
+      notifier.stopMissionTracking();
+    } else {
+      notifier.refreshAll();
+    }
+  });
+  return notifier;
 });
 
 final rescueConnectivityProvider = StreamProvider<bool>(

@@ -12,6 +12,7 @@ import type {
   HazardType,
   Phase2AnalyticsSummaryResponse,
   Phase3AnalyticsSummaryResponse,
+  Phase4AnalyticsSummaryResponse,
   ResourceInventoryItemResponse,
   UrgencyFactorInputs,
   UrgencyRankingListResponse,
@@ -155,6 +156,11 @@ export class DeveloperPortalApi {
       "/api/v1/allocations/sandbox/run",
       payload,
     );
+    return data;
+  }
+
+  async getPhase4AnalyticsSummary(): Promise<Phase4AnalyticsSummaryResponse> {
+    const { data } = await this.http.get<Phase4AnalyticsSummaryResponse>("/api/v1/analytics/phase4");
     return data;
   }
 }

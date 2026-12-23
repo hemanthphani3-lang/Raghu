@@ -6,7 +6,11 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
 
-from app.api.deps import get_incident_intelligence_service
+from app.api.deps import (
+    get_allocation_service,
+    get_incident_intelligence_service,
+    get_phase4_operations_service,
+)
 from app.auth.dependencies import require_any_capability, require_capability
 from app.auth.types import AuthenticatedPrincipal
 from app.schemas.incident import (
@@ -27,7 +31,10 @@ from app.schemas.phase2 import (
     Phase3IncidentContractResponse,
     SupportingDepartmentNotifyRequest,
 )
+from app.schemas.phase4 import IncidentClosureRequest, IncidentClosureResponse
+from app.services.allocation_service import AllocationOptimizationService
 from app.services.incident_pipeline import IncidentIntelligenceService
+from app.services.phase4_operations_service import Phase4OperationsService
 
 router = APIRouter(prefix="/incidents", tags=["incidents"])
 
@@ -121,38 +128,52 @@ def verify_incident(
 @router.patch(
     "/{incident_id}/location",
     response_model=IncidentSummary,
-    summary="Correct incident geographical location with audit trail and Phase 3 lifecycle event",
+    summary="Correct incident geographical location with audit trail and dynamic reoptimization",
 )
 def correct_incident_location(
     incident_id: UUID,
     payload: IncidentLocationCorrectionRequest,
     principal: AuthenticatedPrincipal = Depends(require_capability("incident:correct_location")),
     service: IncidentIntelligenceService = Depends(get_incident_intelligence_service),
+    allocation_service: AllocationOptimizationService = Depends(get_allocation_service),
 ) -> IncidentSummary:
-    return service.correct_incident_location(
+    updated = service.correct_incident_location(
         incident_id=incident_id,
         principal=principal,
         corrected_location=payload.corrected_location,
         correction_reason=payload.correction_reason,
     )
+    allocation_service.try_coalesced_reoptimization(
+        trigger_event=f"incident_location_corrected:{updated.incident_code}",
+        principal=principal,
+        include_simulated=True,
+    )
+    return updated
 
 
 @router.patch(
     "/{incident_id}/classification",
     response_model=IncidentSummary,
-    summary="Override incident hazard classification and re-evaluate deterministic A01/A02 routing",
+    summary="Override incident hazard classification, re-evaluate A01/A02 routing, and trigger dynamic reoptimization",
 )
 def override_incident_classification(
     incident_id: UUID,
     payload: IncidentClassificationOverrideRequest,
     principal: AuthenticatedPrincipal = Depends(require_capability("incident:verify")),
     service: IncidentIntelligenceService = Depends(get_incident_intelligence_service),
+    allocation_service: AllocationOptimizationService = Depends(get_allocation_service),
 ) -> IncidentSummary:
-    return service.override_incident_classification(
+    updated = service.override_incident_classification(
         incident_id=incident_id,
         principal=principal,
         payload=payload,
     )
+    allocation_service.try_coalesced_reoptimization(
+        trigger_event=f"incident_classification_changed:{updated.incident_code}",
+        principal=principal,
+        include_simulated=True,
+    )
+    return updated
 
 
 @router.post(
@@ -219,6 +240,24 @@ def reassociate_report(
     service: IncidentIntelligenceService = Depends(get_incident_intelligence_service),
 ) -> IncidentSummary:
     return service.reassociate_report(principal=principal, payload=payload)
+
+
+@router.post(
+    "/{incident_id}/close",
+    response_model=IncidentClosureResponse,
+    summary="Close incident once all missions are verified complete and release any remaining reservations",
+)
+def close_incident(
+    incident_id: UUID,
+    payload: IncidentClosureRequest,
+    principal: AuthenticatedPrincipal = Depends(require_capability("incident:verify")),
+    phase4_service: Phase4OperationsService = Depends(get_phase4_operations_service),
+) -> IncidentClosureResponse:
+    return phase4_service.close_incident(
+        incident_id=incident_id,
+        principal=principal,
+        payload=payload,
+    )
 
 
 @router.get(

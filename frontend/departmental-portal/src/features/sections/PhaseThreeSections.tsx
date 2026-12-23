@@ -7,8 +7,11 @@ import {
   Cpu,
   Gauge,
   GitCompareArrows,
+  History,
+  MapPin,
   Plus,
   RefreshCw,
+  Send,
   ShieldAlert,
   Truck,
 } from "lucide-react";
@@ -19,7 +22,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAuth } from "@/features/auth/AuthContext";
-import type { ResourceStatus } from "@shared/contracts/pravah-contracts";
+import type { ExternalAgencyType, ResourceStatus } from "@shared/contracts/pravah-contracts";
 import { formatUtcTimestamp, normalizeApiError } from "@shared/utils/error-parser";
 
 export function ResourceManagementSection() {
@@ -28,6 +31,10 @@ export function ResourceManagementSection() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
   const [selectedIncidentId, setSelectedIncidentId] = useState<string>("");
+  const [historyResourceId, setHistoryResourceId] = useState<string | null>(null);
+  const [locEditId, setLocEditId] = useState<string | null>(null);
+  const [locLat, setLocLat] = useState("17.7215");
+  const [locLon, setLocLon] = useState("83.2850");
 
   // Add resource state (always owned by caller's department)
   const [newCode, setNewCode] = useState("");
@@ -43,6 +50,12 @@ export function ResourceManagementSection() {
   const resourcesQuery = useQuery({
     queryKey: ["dept-resources-list", authContext?.department_id],
     queryFn: () => api.listResources(true),
+  });
+
+  const historyQuery = useQuery({
+    queryKey: ["dept-resource-history", historyResourceId],
+    queryFn: () => api.getResourceHistory(historyResourceId!),
+    enabled: Boolean(historyResourceId),
   });
 
   const rankingsQuery = useQuery({
@@ -64,6 +77,8 @@ export function ResourceManagementSection() {
       queryClient.invalidateQueries({ queryKey: ["dept-resources-list"] }),
       queryClient.invalidateQueries({ queryKey: ["dept-incident-requirements"] }),
       queryClient.invalidateQueries({ queryKey: ["dept-allocation-plans"] }),
+      queryClient.invalidateQueries({ queryKey: ["dept-resource-history"] }),
+      queryClient.invalidateQueries({ queryKey: ["dept-map-layers"] }),
     ]);
   };
 
@@ -79,6 +94,27 @@ export function ResourceManagementSection() {
       setActionMsg(
         `Resource ${updated.resource_code} updated to ${updated.status} and allocation reoptimized.`,
       );
+      await refreshAll();
+    },
+    onError: (err) => setActionError(normalizeApiError(err).message),
+  });
+
+  const updateLocMut = useMutation({
+    mutationFn: () => {
+      if (!locEditId) throw new Error("Select a resource to relocate.");
+      return api.updateResource(locEditId, {
+        current_location: {
+          latitude: Number(locLat),
+          longitude: Number(locLon),
+        },
+        trigger_reoptimization: true,
+        notes: "Updated resource base/staging coordinates",
+      });
+    },
+    onSuccess: async (updated) => {
+      setActionError(null);
+      setLocEditId(null);
+      setActionMsg(`Relocated ${updated.resource_code}; travel matrix & CP-SAT updated.`);
       await refreshAll();
     },
     onError: (err) => setActionError(normalizeApiError(err).message),
@@ -255,35 +291,71 @@ export function ResourceManagementSection() {
                         </Badge>
                       </td>
                       <td className="py-2.5">
-                        {isOwn ? (
-                          <div className="flex flex-wrap gap-1.5">
-                            {res.status === "available" ? (
+                        <div className="flex flex-wrap gap-1.5">
+                          {isOwn ? (
+                            <>
+                              {res.status === "available" ? (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={toggleStatusMut.isPending}
+                                  onClick={() =>
+                                    toggleStatusMut.mutate({ id: res.id, nextStatus: "offline" })
+                                  }
+                                >
+                                  Mark Unavailable
+                                </Button>
+                              ) : (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={toggleStatusMut.isPending}
+                                  onClick={() =>
+                                    toggleStatusMut.mutate({ id: res.id, nextStatus: "available" })
+                                  }
+                                >
+                                  Restore Available
+                                </Button>
+                              )}
+                              {res.status !== "maintenance" && res.status !== "deployed" && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={toggleStatusMut.isPending}
+                                  onClick={() =>
+                                    toggleStatusMut.mutate({ id: res.id, nextStatus: "maintenance" })
+                                  }
+                                >
+                                  Maintenance
+                                </Button>
+                              )}
                               <Button
                                 size="sm"
                                 variant="outline"
-                                disabled={toggleStatusMut.isPending}
-                                onClick={() =>
-                                  toggleStatusMut.mutate({ id: res.id, nextStatus: "offline" })
-                                }
+                                onClick={() => {
+                                  setLocEditId(res.id);
+                                  setLocLat(String(res.current_location?.latitude ?? res.home_location?.latitude ?? 17.7215));
+                                  setLocLon(String(res.current_location?.longitude ?? res.home_location?.longitude ?? 83.285));
+                                }}
                               >
-                                Mark Unavailable
+                                <MapPin className="mr-1 h-3 w-3" />
+                                GPS
                               </Button>
-                            ) : (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                disabled={toggleStatusMut.isPending}
-                                onClick={() =>
-                                  toggleStatusMut.mutate({ id: res.id, nextStatus: "available" })
-                                }
-                              >
-                                Restore Available
-                              </Button>
-                            )}
-                          </div>
-                        ) : (
-                          <span className="text-[11px] text-slate-400">Read-only (other dept)</span>
-                        )}
+                            </>
+                          ) : (
+                            <span className="text-[11px] text-slate-400">Read-only (other dept)</span>
+                          )}
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              setHistoryResourceId(historyResourceId === res.id ? null : res.id)
+                            }
+                          >
+                            <History className="mr-1 h-3 w-3" />
+                            History
+                          </Button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -291,6 +363,55 @@ export function ResourceManagementSection() {
               </tbody>
             </table>
           </div>
+
+          {locEditId && (
+            <div className="mt-4 rounded-md border border-blue-200 bg-blue-50/50 p-3 text-xs space-y-2">
+              <div className="font-semibold text-slate-900">
+                Update Resource Coordinates (Triggers OSRM & CP-SAT Reoptimization)
+              </div>
+              <div className="grid gap-2 sm:grid-cols-3">
+                <Input value={locLat} onChange={(e) => setLocLat(e.target.value)} placeholder="Latitude" />
+                <Input value={locLon} onChange={(e) => setLocLon(e.target.value)} placeholder="Longitude" />
+                <div className="flex gap-2">
+                  <Button size="sm" disabled={updateLocMut.isPending} onClick={() => updateLocMut.mutate()}>
+                    Save GPS
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => setLocEditId(null)}>
+                    Cancel
+                  </Button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {historyResourceId && (
+            <div className="mt-4 rounded-md border border-slate-200 bg-slate-50 p-3 text-xs space-y-2">
+              <div className="flex items-center justify-between font-semibold text-slate-900">
+                <span>Resource Availability & Reservation History</span>
+                <Button size="sm" variant="outline" onClick={() => setHistoryResourceId(null)}>
+                  Close
+                </Button>
+              </div>
+              {historyQuery.data && historyQuery.data.length > 0 ? (
+                <div className="space-y-1">
+                  {historyQuery.data.map((h) => (
+                    <div key={h.id} className="flex flex-wrap items-center justify-between rounded bg-white px-2.5 py-1.5 border border-slate-200">
+                      <div>
+                        <Badge variant={h.is_active ? "operational" : "neutral"}>
+                          {h.availability_state}
+                        </Badge>{" "}
+                        <span className="ml-1 font-mono">Qty: {h.quantity}</span>
+                        {h.notes && <span className="ml-2 text-slate-600">{h.notes}</span>}
+                      </div>
+                      <span className="text-[11px] text-slate-500">{formatUtcTimestamp(h.valid_from)}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-slate-500">No availability transition history logged yet.</div>
+              )}
+            </div>
+          )}
         </CardContent>
       </Card>
 
@@ -446,9 +567,27 @@ export function AllocationCentreSection() {
   const [reviewReason, setReviewReason] = useState<string>(
     "Verified urgency factors, constraints, and road travel feasibility for planning.",
   );
+  const [deployNotes, setDeployNotes] = useState<string>(
+    "Departmental duty officer authorization: reserve units and dispatch rescue teams.",
+  );
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
   const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
+
+  // Assistance & External Aid form states
+  const [reqTargetDeptId, setReqTargetDeptId] = useState<string>("");
+  const [reqCapCode, setReqCapCode] = useState<string>("fire_suppression");
+  const [reqQty, setReqQty] = useState<string>("1");
+  const [reqJustification, setReqJustification] = useState<string>(
+    "Capability shortfall identified by CP-SAT optimizer.",
+  );
+  const [approveResMap, setApproveResMap] = useState<Record<string, string>>({});
+  const [approveQtyMap, setApproveQtyMap] = useState<Record<string, string>>({});
+  const [extAgencyName, setExtAgencyName] = useState<string>("NDRF Visakhapatnam Detachment");
+  const [extAgencyType, setExtAgencyType] = useState<ExternalAgencyType>("central_force");
+  const [extCapCode, setExtCapCode] = useState<string>("structural_extrication");
+  const [extQty, setExtQty] = useState<string>("1");
+  const [extConfirmRefMap, setExtConfirmRefMap] = useState<Record<string, string>>({});
 
   const rankingsQuery = useQuery({
     queryKey: ["dept-urgency-rankings", authContext?.department_id],
@@ -460,6 +599,28 @@ export function AllocationCentreSection() {
     queryKey: ["dept-allocation-plans", authContext?.department_id],
     queryFn: () => api.listAllocationPlans(10),
     refetchInterval: 20000,
+  });
+
+  const deptsQuery = useQuery({
+    queryKey: ["dept-active-list"],
+    queryFn: () => api.listActiveDepartments(),
+  });
+
+  const ownResourcesQuery = useQuery({
+    queryKey: ["dept-resources-list", authContext?.department_id],
+    queryFn: () => api.listResources(true),
+  });
+
+  const resourceRequestsQuery = useQuery({
+    queryKey: ["dept-resource-requests", authContext?.department_id],
+    queryFn: () => api.listResourceRequests(),
+    refetchInterval: 15000,
+  });
+
+  const externalRequestsQuery = useQuery({
+    queryKey: ["dept-external-requests", authContext?.department_id],
+    queryFn: () => api.listExternalRequests(),
+    refetchInterval: 15000,
   });
 
   const rankedItems = rankingsQuery.data?.items ?? [];
@@ -490,6 +651,11 @@ export function AllocationCentreSection() {
       queryClient.invalidateQueries({ queryKey: ["dept-urgency-rankings"] }),
       queryClient.invalidateQueries({ queryKey: ["dept-allocation-plans"] }),
       queryClient.invalidateQueries({ queryKey: ["dept-plan-compare"] }),
+      queryClient.invalidateQueries({ queryKey: ["dept-resource-requests"] }),
+      queryClient.invalidateQueries({ queryKey: ["dept-external-requests"] }),
+      queryClient.invalidateQueries({ queryKey: ["dept-resources-list"] }),
+      queryClient.invalidateQueries({ queryKey: ["dept-missions-list"] }),
+      queryClient.invalidateQueries({ queryKey: ["dept-map-layers"] }),
     ]);
   };
 
@@ -544,7 +710,128 @@ export function AllocationCentreSection() {
     onSuccess: async (rev) => {
       setActionError(null);
       setActionMsg(
-        `Plan review saved (${rev.decision}). Note: creates_rescue_mission=${String(rev.creates_rescue_mission)} — field deployment awaits Phase 4 authorization.`,
+        `Plan review saved (${rev.decision}). Note: creates_rescue_mission=${String(rev.creates_rescue_mission)} — click 'Authorize Deployment' below when ready to reserve resources and dispatch rescue units.`,
+      );
+      await refreshAll();
+    },
+    onError: (err) => setActionError(normalizeApiError(err).message),
+  });
+
+  const authorizeMut = useMutation({
+    mutationFn: () =>
+      api.authorizePlanDeployment(activePlan!.id, {
+        decision_reason: deployNotes.trim() || "Authorized by duty officer",
+      }),
+    onSuccess: async (res) => {
+      setActionError(null);
+      const codes = res.missions_created.map((m) => m.mission_code).join(", ") || "None new";
+      const dupNote =
+        res.already_dispatched_assignment_ids.length > 0
+          ? ` (${res.already_dispatched_assignment_ids.length} already dispatched)`
+          : "";
+      const conflictNote =
+        res.skipped_conflicts.length > 0 ? ` Skipped: ${res.skipped_conflicts.join("; ")}` : "";
+      setActionMsg(
+        `Deployment authorized: Missions created [${codes}]${dupNote}.${conflictNote}`,
+      );
+      await refreshAll();
+    },
+    onError: (err) => setActionError(normalizeApiError(err).message),
+  });
+
+  const reqTransferMut = useMutation({
+    mutationFn: (override?: { incidentId: string; targetDeptId: string; capCode: string; qty: number }) =>
+      api.createResourceRequest({
+        incident_id: override?.incidentId ?? activeIncident!.incident_id,
+        target_department_id: override?.targetDeptId ?? reqTargetDeptId,
+        requested_capability_code: override?.capCode ?? reqCapCode,
+        requested_quantity: override?.qty ?? (Math.max(1, Number.parseInt(reqQty, 10) || 1)),
+        priority_level: "high",
+        justification: reqJustification.trim() || "Interdepartmental assistance requested for unmet demand.",
+      }),
+    onSuccess: async (req) => {
+      setActionError(null);
+      setActionMsg(
+        `Sent assistance request (${req.requested_capability_code} x${req.requested_quantity}) to ${req.target_department_name}.`,
+      );
+      await refreshAll();
+    },
+    onError: (err) => setActionError(normalizeApiError(err).message),
+  });
+
+  const respondTransferMut = useMutation({
+    mutationFn: ({
+      requestId,
+      decision,
+    }: {
+      requestId: string;
+      decision: "approved" | "partially_approved" | "rejected";
+    }) => {
+      const ownPool = (ownResourcesQuery.data ?? []).filter(
+        (r) => r.owner_department_id === authContext?.department_id && r.available_quantity > 0,
+      );
+      const selectedResId = approveResMap[requestId] || ownPool[0]?.id;
+      const qtyRaw = approveQtyMap[requestId];
+      return api.respondResourceRequest(requestId, {
+        decision,
+        assigned_resource_id: decision === "rejected" ? null : selectedResId,
+        approved_quantity: qtyRaw ? Number.parseInt(qtyRaw, 10) : undefined,
+        response_notes: `Departmental decision (${decision}) by ${authContext?.full_name}`,
+        trigger_reoptimization: true,
+      });
+    },
+    onSuccess: async (res) => {
+      setActionError(null);
+      setActionMsg(
+        `Transfer request ${res.request_status} (${res.transfer_status}). CP-SAT reoptimized.`,
+      );
+      await refreshAll();
+    },
+    onError: (err) => setActionError(normalizeApiError(err).message),
+  });
+
+  const releaseTransferMut = useMutation({
+    mutationFn: (requestId: string) => api.releaseResourceTransfer(requestId),
+    onSuccess: async () => {
+      setActionError(null);
+      setActionMsg("Temporary transfer released back to owner department inventory.");
+      await refreshAll();
+    },
+    onError: (err) => setActionError(normalizeApiError(err).message),
+  });
+
+  const createExtMut = useMutation({
+    mutationFn: (override?: { incidentId: string; capCode: string; qty: number }) =>
+      api.createExternalRequest({
+        incident_id: override?.incidentId ?? activeIncident!.incident_id,
+        external_agency_name: extAgencyName.trim() || "NDRF Visakhapatnam",
+        external_agency_type: extAgencyType,
+        requested_capability_code: override?.capCode ?? extCapCode,
+        requested_quantity: override?.qty ?? (Math.max(1, Number.parseInt(extQty, 10) || 1)),
+        notes: "External mutual-aid escalation recorded (manual agency dispatch required).",
+      }),
+    onSuccess: async (ext) => {
+      setActionError(null);
+      setActionMsg(
+        `Logged external assistance request to ${ext.external_agency_name} (status: ${ext.request_status}).`,
+      );
+      await refreshAll();
+    },
+    onError: (err) => setActionError(normalizeApiError(err).message),
+  });
+
+  const confirmExtMut = useMutation({
+    mutationFn: ({ id, qty }: { id: string; qty: number }) =>
+      api.confirmExternalRequest(id, {
+        confirmed_quantity: qty,
+        external_reference_code: extConfirmRefMap[id] || "EXT-CONFIRMED",
+        notes: "Confirmed external unit inducted into temporary CP-SAT resource pool.",
+        trigger_reoptimization: true,
+      }),
+    onSuccess: async (ext) => {
+      setActionError(null);
+      setActionMsg(
+        `Confirmed ${ext.confirmed_quantity} units from ${ext.external_agency_name} and triggered reoptimization.`,
       );
       await refreshAll();
     },
@@ -854,7 +1141,10 @@ export function AllocationCentreSection() {
                   Unmet Resource Demand & Escalation Recommendations ({activePlan.unmet_demands.length})
                 </div>
                 {activePlan.unmet_demands.map((u, idx) => (
-                  <div key={`${u.incident_id}-${u.required_capability_code}-${idx}`} className="rounded bg-white p-2.5 border border-amber-200">
+                  <div
+                    key={`${u.incident_id}-${u.required_capability_code}-${idx}`}
+                    className="rounded bg-white p-2.5 border border-amber-200 space-y-1.5"
+                  >
                     <div className="flex items-center justify-between">
                       <span className="font-semibold text-slate-900">
                         {u.incident_code}: Shortfall of {u.unmet_quantity} x{" "}
@@ -862,18 +1152,50 @@ export function AllocationCentreSection() {
                       </span>
                       <Badge variant="critical">{u.shortage_severity} shortage</Badge>
                     </div>
-                    <p className="mt-1 text-slate-700">{u.explanation}</p>
+                    <p className="text-slate-700">{u.explanation}</p>
                     {u.cross_department_suggestions.length > 0 && (
-                      <div className="mt-1 text-[11px] text-blue-800">
-                        Cross-department options:{" "}
-                        {u.cross_department_suggestions
-                          .map((s) => `${s.department_name} (${s.available_capacity} avail)`)
-                          .join("; ")}
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px] text-blue-800">
+                        <span>Cross-department options:</span>
+                        {u.cross_department_suggestions.map((s) => (
+                          <Button
+                            key={s.department_id}
+                            size="sm"
+                            variant="outline"
+                            disabled={reqTransferMut.isPending}
+                            onClick={() =>
+                              reqTransferMut.mutate({
+                                incidentId: u.incident_id,
+                                targetDeptId: s.department_id,
+                                capCode: u.required_capability_code,
+                                qty: Math.max(1, u.unmet_quantity),
+                              })
+                            }
+                          >
+                            <Send className="mr-1 h-3 w-3" />
+                            Request {s.department_name} ({s.available_capacity} avail)
+                          </Button>
+                        ))}
                       </div>
                     )}
                     {u.external_escalation_recommended && (
-                      <div className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-red-700">
-                        <ShieldAlert className="h-3.5 w-3.5" /> External Agency Assistance Recommended
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] font-semibold text-red-700">
+                        <span className="flex items-center gap-1">
+                          <ShieldAlert className="h-3.5 w-3.5" /> External Agency Assistance Recommended
+                        </span>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={createExtMut.isPending}
+                          onClick={() =>
+                            createExtMut.mutate({
+                              incidentId: u.incident_id,
+                              capCode: u.required_capability_code,
+                              qty: Math.max(1, u.unmet_quantity),
+                            })
+                          }
+                        >
+                          Log External Mutual-Aid Request
+                        </Button>
                       </div>
                     )}
                   </div>
@@ -900,11 +1222,11 @@ export function AllocationCentreSection() {
               </div>
             )}
 
-            {/* Human Review Approval Gate (Zero Auto-Dispatch) */}
+            {/* Human Review Approval Gate (Planning) */}
             <div className="rounded-md border border-slate-200 p-3 space-y-2">
               <div className="flex items-center justify-between">
                 <span className="font-bold text-slate-900">
-                  Authorized Human Planning Review (Status: {activePlan.review_status})
+                  Step 1 · Authorized Human Planning Review (Status: {activePlan.review_status})
                 </span>
                 <Badge variant={activePlan.review_status === "accepted_for_planning" ? "success" : "moderate"}>
                   creates_rescue_mission = false
@@ -942,9 +1264,300 @@ export function AllocationCentreSection() {
                 </Button>
               </div>
             </div>
+
+            {/* Phase 4 Operational Deployment Authorization Gate */}
+            <div className="rounded-md border-2 border-emerald-300 bg-emerald-50/50 p-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-bold text-slate-900">
+                  Step 2 · Departmental Deployment Authorization & Mission Dispatch
+                </span>
+                <Badge variant="operational">
+                  Transactionally Reserves Units & Creates Rescue Missions
+                </Badge>
+              </div>
+              <p className="text-[11px] text-slate-700">
+                Approves eligible assignments owned by <strong>{authContext?.department_name}</strong>,
+                locks resource availability to prevent double-commitments, computes OSRM route geometry,
+                and dispatches missions to the Universal Rescue Team App. Duplicate clicks are safely ignored.
+              </p>
+              <Input
+                value={deployNotes}
+                onChange={(e) => setDeployNotes(e.target.value)}
+                placeholder="Operational deployment command & safety instructions..."
+              />
+              <Button
+                size="sm"
+                disabled={authorizeMut.isPending || activePlan.review_status === "rejected"}
+                onClick={() => authorizeMut.mutate()}
+              >
+                <Send className="mr-1.5 h-3.5 w-3.5" />
+                {authorizeMut.isPending
+                  ? "Authorizing & Creating Missions..."
+                  : "Authorize Deployment & Dispatch Rescue Missions"}
+              </Button>
+            </div>
           </CardContent>
         )}
       </Card>
+
+      {/* Interdepartmental Assistance & External Agency Escalation */}
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">
+              Interdepartmental Assistance & Resource Transfers ({resourceRequestsQuery.data?.length ?? 0})
+            </CardTitle>
+            <CardDescription>
+              Request supporting capability transfers from peer departments or approve incoming loan requests.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4 text-xs">
+            <div className="rounded border border-slate-200 bg-slate-50 p-3 space-y-2">
+              <div className="font-semibold text-slate-800">Send New Assistance Request</div>
+              <div className="grid gap-2 sm:grid-cols-2">
+                <div>
+                  <Label>Target Department</Label>
+                  <select
+                    className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2 py-1.5"
+                    value={reqTargetDeptId}
+                    onChange={(e) => setReqTargetDeptId(e.target.value)}
+                  >
+                    <option value="">Select peer department...</option>
+                    {(deptsQuery.data?.items ?? [])
+                      .filter((d) => d.id !== authContext?.department_id)
+                      .map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.name} ({d.code})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                <div>
+                  <Label>Capability Required</Label>
+                  <select
+                    className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2 py-1.5"
+                    value={reqCapCode}
+                    onChange={(e) => setReqCapCode(e.target.value)}
+                  >
+                    <option value="fire_suppression">fire_suppression</option>
+                    <option value="ambulance_als">ambulance_als</option>
+                    <option value="traffic_perimeter">traffic_perimeter</option>
+                    <option value="heavy_road_recovery">heavy_road_recovery</option>
+                    <option value="feeder_isolation_crew">feeder_isolation_crew</option>
+                    <option value="structural_extrication">structural_extrication</option>
+                  </select>
+                </div>
+              </div>
+              <div className="grid gap-2 sm:grid-cols-3">
+                <Input type="number" min={1} value={reqQty} onChange={(e) => setReqQty(e.target.value)} placeholder="Qty" />
+                <div className="sm:col-span-2">
+                  <Input
+                    value={reqJustification}
+                    onChange={(e) => setReqJustification(e.target.value)}
+                    placeholder="Operational justification..."
+                  />
+                </div>
+              </div>
+              <Button
+                size="sm"
+                disabled={!activeIncident || !reqTargetDeptId || reqTransferMut.isPending}
+                onClick={() => reqTransferMut.mutate(undefined)}
+              >
+                Request Interdepartmental Transfer
+              </Button>
+            </div>
+
+            <div className="space-y-2">
+              {(resourceRequestsQuery.data ?? []).map((req) => {
+                const isTarget = req.target_department_id === authContext?.department_id;
+                const ownPool = (ownResourcesQuery.data ?? []).filter(
+                  (r) => r.owner_department_id === authContext?.department_id && r.available_quantity > 0,
+                );
+                return (
+                  <div key={req.id} className="rounded border border-slate-200 p-2.5 space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-900">
+                        {req.incident_code ?? "Incident"} · {req.requested_capability_code} (Qty {req.requested_quantity})
+                      </span>
+                      <div className="flex gap-1">
+                        <Badge variant="operational">{req.request_status}</Badge>
+                        <Badge variant="neutral">transfer: {req.transfer_status}</Badge>
+                      </div>
+                    </div>
+                    <div className="text-[11px] text-slate-600">
+                      From: <strong>{req.requesting_department_name}</strong> → To:{" "}
+                      <strong>{req.target_department_name}</strong>
+                      {req.assigned_resource_code && ` · Resource: ${req.assigned_resource_code}`}
+                    </div>
+                    {isTarget && req.request_status === "pending" && (
+                      <div className="space-y-2 pt-1">
+                        <div className="grid gap-2 sm:grid-cols-2">
+                          <select
+                            className="rounded border border-slate-300 bg-white px-2 py-1"
+                            value={approveResMap[req.id] || ownPool[0]?.id || ""}
+                            onChange={(e) =>
+                              setApproveResMap((p) => ({ ...p, [req.id]: e.target.value }))
+                            }
+                          >
+                            {ownPool.length === 0 && <option value="">No available own resource</option>}
+                            {ownPool.map((r) => (
+                              <option key={r.id} value={r.id}>
+                                {r.resource_code} ({r.available_quantity} avail)
+                              </option>
+                            ))}
+                          </select>
+                          <Input
+                            type="number"
+                            min={1}
+                            placeholder={`Qty (default ${req.requested_quantity})`}
+                            value={approveQtyMap[req.id] ?? ""}
+                            onChange={(e) =>
+                              setApproveQtyMap((p) => ({ ...p, [req.id]: e.target.value }))
+                            }
+                          />
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          <Button
+                            size="sm"
+                            disabled={ownPool.length === 0 || respondTransferMut.isPending}
+                            onClick={() =>
+                              respondTransferMut.mutate({ requestId: req.id, decision: "approved" })
+                            }
+                          >
+                            Approve Transfer
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={ownPool.length === 0 || respondTransferMut.isPending}
+                            onClick={() =>
+                              respondTransferMut.mutate({
+                                requestId: req.id,
+                                decision: "partially_approved",
+                              })
+                            }
+                          >
+                            Partial Approve
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="destructive"
+                            disabled={respondTransferMut.isPending}
+                            onClick={() =>
+                              respondTransferMut.mutate({ requestId: req.id, decision: "rejected" })
+                            }
+                          >
+                            Reject
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                    {(req.transfer_status === "transferred_out" || req.transfer_status === "approved") && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={releaseTransferMut.isPending}
+                        onClick={() => releaseTransferMut.mutate(req.id)}
+                      >
+                        Release Temporary Loan to Owner
+                      </Button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">
+              External Agency Assistance Tracking ({externalRequestsQuery.data?.length ?? 0})
+            </CardTitle>
+            <CardDescription>
+              Unconfirmed requests do NOT add capacity until externally verified and inducted into the pool.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4 text-xs">
+            <div className="rounded border border-slate-200 bg-slate-50 p-3 space-y-2">
+              <div className="font-semibold text-slate-800">Record External Mutual-Aid Request</div>
+              <div className="grid gap-2 sm:grid-cols-2">
+                <Input
+                  value={extAgencyName}
+                  onChange={(e) => setExtAgencyName(e.target.value)}
+                  placeholder="External agency name (e.g. NDRF)"
+                />
+                <select
+                  className="rounded-md border border-slate-300 bg-white px-2 py-1.5"
+                  value={extAgencyType}
+                  onChange={(e) => setExtAgencyType(e.target.value as ExternalAgencyType)}
+                >
+                  <option value="central_force">Central Force (NDRF/Navy)</option>
+                  <option value="state_agency">State Agency (SDRF)</option>
+                  <option value="port_authority">Visakhapatnam Port Authority</option>
+                  <option value="private_contractor">Private Heavy Crane / Contractor</option>
+                  <option value="ngo">Authorized NGO</option>
+                  <option value="neighboring_district">Neighboring District</option>
+                </select>
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2">
+                <Input
+                  value={extCapCode}
+                  onChange={(e) => setExtCapCode(e.target.value)}
+                  placeholder="Capability code"
+                />
+                <Input type="number" min={1} value={extQty} onChange={(e) => setExtQty(e.target.value)} />
+              </div>
+              <Button
+                size="sm"
+                disabled={!activeIncident || createExtMut.isPending}
+                onClick={() => createExtMut.mutate(undefined)}
+              >
+                Log External Assistance Request
+              </Button>
+            </div>
+
+            <div className="space-y-2">
+              {(externalRequestsQuery.data ?? []).map((ext) => (
+                <div key={ext.id} className="rounded border border-slate-200 p-2.5 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-slate-900">
+                      {ext.external_agency_name} · {ext.requested_capability_code} ({ext.confirmed_quantity}/{ext.requested_quantity})
+                    </span>
+                    <Badge variant={ext.request_status === "approved" || ext.request_status === "fulfilled" ? "success" : "moderate"}>
+                      {ext.request_status}
+                    </Badge>
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    Incident: {ext.incident_code ?? ext.incident_id} · Requested by{" "}
+                    {ext.requesting_department_name}
+                  </div>
+                  {ext.request_status === "submitted" && (
+                    <div className="flex items-center gap-2 pt-1">
+                      <Input
+                        placeholder="Ref code (e.g. NDRF-VSP-09)"
+                        value={extConfirmRefMap[ext.id] ?? ""}
+                        onChange={(e) =>
+                          setExtConfirmRefMap((p) => ({ ...p, [ext.id]: e.target.value }))
+                        }
+                      />
+                      <Button
+                        size="sm"
+                        disabled={confirmExtMut.isPending}
+                        onClick={() =>
+                          confirmExtMut.mutate({ id: ext.id, qty: ext.requested_quantity })
+                        }
+                      >
+                        Confirm & Add to CP-SAT Pool
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      </div>
     </div>
   );
 }

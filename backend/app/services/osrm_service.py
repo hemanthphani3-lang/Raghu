@@ -455,3 +455,90 @@ class OSRMRoutingService:
                 )
 
         return results, osrm_reachable, warnings
+
+    def get_route_geometry(
+        self,
+        *,
+        origin_lat: float,
+        origin_lon: float,
+        dest_lat: float,
+        dest_lon: float,
+    ) -> dict[str, Any]:
+        """Fetch real OSRM road route GeoJSON LineString or return explicitly labeled fallback estimate."""
+        try:
+            validate_coordinates(origin_lat, origin_lon)
+            validate_coordinates(dest_lat, dest_lon)
+        except ValueError as exc:
+            return {
+                "route_source": "fallback_haversine_estimate",
+                "travel_distance_m": None,
+                "travel_duration_s": None,
+                "route_geometry": None,
+                "is_feasible": False,
+                "infeasibility_reason": str(exc),
+            }
+
+        base_url = self._settings.osrm_base_url
+        if base_url:
+            url = (
+                f"{base_url}/route/v1/{self._settings.osrm_profile}/"
+                f"{origin_lon:.6f},{origin_lat:.6f};{dest_lon:.6f},{dest_lat:.6f}"
+            )
+            try:
+                with httpx.Client(timeout=self._settings.osrm_timeout_seconds) as client:
+                    resp = client.get(
+                        url,
+                        params={
+                            "overview": "full",
+                            "geometries": "geojson",
+                            "steps": "false",
+                        },
+                    )
+                    if resp.status_code == 200:
+                        body = resp.json()
+                        routes = body.get("routes") or []
+                        if body.get("code") == "Ok" and routes:
+                            top = routes[0]
+                            geom = top.get("geometry")
+                            dist_m = round(float(top.get("distance", 0.0)), 1)
+                            dur_s = max(
+                                _MIN_FALLBACK_DURATION_SECONDS,
+                                int(round(float(top.get("duration", 0.0)))),
+                            )
+                            return {
+                                "route_source": "osrm_live",
+                                "travel_distance_m": dist_m,
+                                "travel_duration_s": dur_s,
+                                "route_geometry": geom,
+                                "is_feasible": dur_s <= self._settings.osrm_max_travel_seconds,
+                                "infeasibility_reason": None,
+                            }
+            except Exception as exc:
+                logger.warning("OSRM route geometry lookup failed cleanly: %s", exc)
+
+        fb = self._compute_fallback(
+            incident_id=UUID(int=0),
+            incident_code=None,
+            resource_id=UUID(int=0),
+            resource_code=None,
+            origin_lat=origin_lat,
+            origin_lon=origin_lon,
+            dest_lat=dest_lat,
+            dest_lon=dest_lon,
+            max_travel_seconds=self._settings.osrm_max_travel_seconds,
+        )
+        return {
+            "route_source": "fallback_haversine_estimate",
+            "travel_distance_m": fb.travel_distance_m,
+            "travel_duration_s": fb.travel_duration_s,
+            "route_geometry": {
+                "type": "LineString",
+                "coordinates": [
+                    [origin_lon, origin_lat],
+                    [dest_lon, dest_lat],
+                ],
+            },
+            "is_feasible": fb.is_feasible,
+            "infeasibility_reason": fb.infeasibility_reason,
+        }
+

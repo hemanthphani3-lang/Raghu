@@ -242,6 +242,27 @@ class RescueMission(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     target_location: Mapped[str] = mapped_column(Geography("Point", 4326), nullable=False)
     instructions: Mapped[str | None] = mapped_column(Text, nullable=True)
+    allocation_plan_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("allocation_plans.id", ondelete="SET NULL"), nullable=True
+    )
+    resource_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("resources.id", ondelete="SET NULL"), nullable=True
+    )
+    approved_by_profile_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("profiles.id", ondelete="SET NULL"), nullable=True
+    )
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completion_verified_by_profile_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("profiles.id", ondelete="SET NULL"), nullable=True
+    )
+    completion_verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    verification_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    route_geometry: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    estimated_distance_m: Mapped[float | None] = mapped_column(Float, nullable=True)
+    estimated_duration_s: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    route_source: Mapped[str | None] = mapped_column(Text, nullable=True)
     dispatched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     arrived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

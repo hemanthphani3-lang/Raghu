@@ -5,10 +5,16 @@ import type {
   AllocationPlanDetailResponse,
   AppHealthResponse,
   AuthContextResponse,
+  ChannelOverviewResponse,
+  ChannelType,
+  DepartmentalMapLayersResponse,
   DepartmentListResponse,
   DepartmentMapContextResponse,
+  EnrichedMessageResponse,
+  ExternalAgencyType,
   IncidentClaimResponse,
   IncidentClassificationOverrideRequest,
+  IncidentClosureResponse,
   IncidentDepartmentStateResponse,
   IncidentDetailResponse,
   IncidentInboxResponse,
@@ -16,9 +22,17 @@ import type {
   IncidentRequirementItemResponse,
   IncidentSummary,
   IncidentVerifyRequest,
+  MessageType,
   NotificationListResponse,
   NotificationResponse,
+  Phase4ExternalRequestResponse,
+  Phase4MissionDetailResponse,
+  Phase4MissionSummaryResponse,
+  Phase4ResourceRequestResponse,
+  PlanDeploymentAuthorizeResponse,
+  PriorityLevel,
   ProfileUpdateRequest,
+  ResourceAvailabilityHistoryItem,
   ResourceInventoryItemResponse,
   ResourceStatus,
   SupportingDepartmentNotifyRequest,
@@ -296,6 +310,220 @@ export class DepartmentalPortalApi {
   ): Promise<AllocationHumanReviewResponse> {
     const { data } = await this.http.post<AllocationHumanReviewResponse>(
       `/api/v1/allocations/plans/${planId}/review`,
+      payload,
+    );
+    return data;
+  }
+
+  // --- Phase 4 Operational Methods ---
+
+  async getDepartmentalMapLayers(params?: {
+    hazard_type?: string;
+    severity?: string;
+    status_filter?: string;
+  }): Promise<DepartmentalMapLayersResponse> {
+    const { data } = await this.http.get<DepartmentalMapLayersResponse>(
+      "/api/v1/map/departmental/layers",
+      { params },
+    );
+    return data;
+  }
+
+  async authorizePlanDeployment(
+    planId: string,
+    payload: {
+      assignment_ids?: string[];
+      decision_reason: string;
+      instructions_override?: string | null;
+    },
+  ): Promise<PlanDeploymentAuthorizeResponse> {
+    const { data } = await this.http.post<PlanDeploymentAuthorizeResponse>(
+      `/api/v1/missions/authorize-plan/${planId}`,
+      payload,
+    );
+    return data;
+  }
+
+  async listMissions(params?: {
+    status_filter?: string;
+    incident_id?: string;
+    limit?: number;
+  }): Promise<Phase4MissionSummaryResponse[]> {
+    const { data } = await this.http.get<Phase4MissionSummaryResponse[]>("/api/v1/missions", {
+      params,
+    });
+    return data;
+  }
+
+  async getMissionDetail(missionId: string): Promise<Phase4MissionDetailResponse> {
+    const { data } = await this.http.get<Phase4MissionDetailResponse>(
+      `/api/v1/missions/${missionId}`,
+    );
+    return data;
+  }
+
+  async verifyCompleteMission(
+    missionId: string,
+    payload: {
+      verification_notes: string;
+      release_resources?: boolean;
+      trigger_reoptimization?: boolean;
+    },
+  ): Promise<Phase4MissionDetailResponse> {
+    const { data } = await this.http.post<Phase4MissionDetailResponse>(
+      `/api/v1/missions/${missionId}/verify-complete`,
+      payload,
+    );
+    return data;
+  }
+
+  async closeIncident(
+    incidentId: string,
+    payload: { closure_notes: string; trigger_reoptimization?: boolean },
+  ): Promise<IncidentClosureResponse> {
+    const { data } = await this.http.post<IncidentClosureResponse>(
+      `/api/v1/incidents/${incidentId}/close`,
+      payload,
+    );
+    return data;
+  }
+
+  async getResourceHistory(resourceId: string): Promise<ResourceAvailabilityHistoryItem[]> {
+    const { data } = await this.http.get<ResourceAvailabilityHistoryItem[]>(
+      `/api/v1/resources/${resourceId}/history`,
+    );
+    return data;
+  }
+
+  async listChannels(): Promise<ChannelOverviewResponse[]> {
+    const { data } = await this.http.get<ChannelOverviewResponse[]>("/api/v1/coordination/channels");
+    return data;
+  }
+
+  async ensureChannel(payload: {
+    channel_type: ChannelType;
+    incident_id?: string | null;
+    mission_id?: string | null;
+    target_department_id?: string | null;
+    name?: string | null;
+  }): Promise<ChannelOverviewResponse> {
+    const { data } = await this.http.post<ChannelOverviewResponse>(
+      "/api/v1/coordination/channels/ensure",
+      payload,
+    );
+    return data;
+  }
+
+  async listChannelMessages(
+    channelId: string,
+    params?: { since?: string; limit?: number },
+  ): Promise<EnrichedMessageResponse[]> {
+    const { data } = await this.http.get<EnrichedMessageResponse[]>(
+      `/api/v1/coordination/channels/${channelId}/messages`,
+      { params },
+    );
+    return data;
+  }
+
+  async sendChannelMessage(
+    channelId: string,
+    payload: {
+      channel_id: string;
+      message_type?: MessageType;
+      body: string;
+      metadata?: Record<string, unknown>;
+    },
+  ): Promise<EnrichedMessageResponse> {
+    const { data } = await this.http.post<EnrichedMessageResponse>(
+      `/api/v1/coordination/channels/${channelId}/messages`,
+      payload,
+    );
+    return data;
+  }
+
+  async markChannelRead(channelId: string): Promise<void> {
+    await this.http.post(`/api/v1/coordination/channels/${channelId}/read`);
+  }
+
+  async listResourceRequests(): Promise<Phase4ResourceRequestResponse[]> {
+    const { data } = await this.http.get<Phase4ResourceRequestResponse[]>(
+      "/api/v1/coordination/resource-requests",
+    );
+    return data;
+  }
+
+  async createResourceRequest(payload: {
+    incident_id: string;
+    target_department_id: string;
+    requested_capability_code: string;
+    requested_quantity: number;
+    priority_level?: PriorityLevel;
+    justification: string;
+  }): Promise<Phase4ResourceRequestResponse> {
+    const { data } = await this.http.post<Phase4ResourceRequestResponse>(
+      "/api/v1/coordination/resource-requests",
+      payload,
+    );
+    return data;
+  }
+
+  async respondResourceRequest(
+    requestId: string,
+    payload: {
+      decision: "approved" | "partially_approved" | "rejected";
+      approved_quantity?: number | null;
+      assigned_resource_id?: string | null;
+      response_notes: string;
+      trigger_reoptimization?: boolean;
+    },
+  ): Promise<Phase4ResourceRequestResponse> {
+    const { data } = await this.http.post<Phase4ResourceRequestResponse>(
+      `/api/v1/coordination/resource-requests/${requestId}/respond`,
+      payload,
+    );
+    return data;
+  }
+
+  async releaseResourceTransfer(requestId: string): Promise<Phase4ResourceRequestResponse> {
+    const { data } = await this.http.post<Phase4ResourceRequestResponse>(
+      `/api/v1/coordination/resource-requests/${requestId}/release`,
+    );
+    return data;
+  }
+
+  async listExternalRequests(): Promise<Phase4ExternalRequestResponse[]> {
+    const { data } = await this.http.get<Phase4ExternalRequestResponse[]>(
+      "/api/v1/coordination/external-requests",
+    );
+    return data;
+  }
+
+  async createExternalRequest(payload: {
+    incident_id: string;
+    external_agency_name: string;
+    external_agency_type: ExternalAgencyType;
+    requested_capability_code: string;
+    requested_quantity: number;
+    notes?: string | null;
+  }): Promise<Phase4ExternalRequestResponse> {
+    const { data } = await this.http.post<Phase4ExternalRequestResponse>(
+      "/api/v1/coordination/external-requests",
+      payload,
+    );
+    return data;
+  }
+
+  async confirmExternalRequest(
+    requestId: string,
+    payload: {
+      confirmed_quantity: number;
+      external_reference_code?: string | null;
+      notes?: string | null;
+      trigger_reoptimization?: boolean;
+    },
+  ): Promise<Phase4ExternalRequestResponse> {
+    const { data } = await this.http.post<Phase4ExternalRequestResponse>(
+      `/api/v1/coordination/external-requests/${requestId}/confirm`,
       payload,
     );
     return data;

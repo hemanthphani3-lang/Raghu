@@ -113,26 +113,45 @@ class RescueDashboardScreen extends ConsumerWidget {
             const SizedBox(height: 16),
 
             // Assigned Mission Area
-            Card(
-              child: ListTile(
-                contentPadding: const EdgeInsets.all(16),
-                leading: const CircleAvatar(
-                  backgroundColor: RescueColors.moderateAmberSoft,
-                  child: Icon(Icons.assignment_late_outlined, color: RescueColors.moderateAmber),
-                ),
-                title: const Text(
-                  'Assigned Mission Area (Standby)',
-                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
-                ),
-                subtitle: const Text(
-                  'No live emergency dispatch assigned in Subphase 1.3. Assigned field missions and target locations appear here in Phase 2.',
-                  style: TextStyle(fontSize: 13),
-                ),
-                trailing: FilledButton.tonal(
-                  onPressed: () => context.push('/missions'),
-                  child: const Text('Missions'),
-                ),
-              ),
+            Consumer(
+              builder: (context, ref, _) {
+                final ops = ref.watch(rescueOperationsProvider);
+                final activeCount = ops.missions.where((m) => m.isActiveForTracking).length;
+                final pendingCount = ops.pendingActions.length;
+                return Card(
+                  child: ListTile(
+                    contentPadding: const EdgeInsets.all(16),
+                    leading: CircleAvatar(
+                      backgroundColor: activeCount > 0
+                          ? RescueColors.operationalGreenSoft
+                          : RescueColors.moderateAmberSoft,
+                      child: Icon(
+                        activeCount > 0 ? Icons.gps_fixed : Icons.assignment_late_outlined,
+                        color: activeCount > 0
+                            ? RescueColors.operationalGreen
+                            : RescueColors.moderateAmber,
+                      ),
+                    ),
+                    title: Text(
+                      activeCount > 0
+                          ? '$activeCount Active Mission(s) · ${ops.isTrackingGps ? "Live GPS On" : "Tracking Ready"}'
+                          : 'Standby (${ops.missions.length} Total Mission Records)',
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                    ),
+                    subtitle: Text(
+                      activeCount > 0
+                          ? 'Foreground GPS active. Tap Missions to inspect target coordinates, MapLibre route, and lifecycle updates.'
+                          : 'Assigned dispatches appear automatically when authorized by ${ctx?.departmentName ?? "command"}.'
+                              '${pendingCount > 0 ? "\nPending Offline Sync: $pendingCount" : ""}',
+                      style: const TextStyle(fontSize: 13),
+                    ),
+                    trailing: FilledButton.tonal(
+                      onPressed: () => context.push('/missions'),
+                      child: const Text('Missions'),
+                    ),
+                  ),
+                );
+              },
             ),
             const SizedBox(height: 16),
 

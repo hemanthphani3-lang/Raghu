@@ -705,74 +705,10 @@ export function AllocationCentreSection() {
   );
 }
 
-export function RescueTeamTrackingSection() {
-  return (
-    <div className="space-y-4">
-      <div>
-        <h2 className="text-xl font-bold tracking-tight text-slate-900">Rescue Team Tracking</h2>
-        <p className="text-sm text-slate-600">
-          Field team assignments synced with the universal rescue team mobile app.
-        </p>
-      </div>
-      <PendingModuleNotice
-        moduleName="Universal Rescue Unit Telemetry & Mission Progress"
-        summary="Live team dispatch, GPS telemetry streaming, and field mission updates belong to Phase 4."
-        preparedCapabilities={[
-          "Single universal rescue app architecture bound to rescue_personnel",
-          "Realtime enabled on rescue_missions, mission_updates, location_updates",
-          "PostGIS GIST spatial indexing ready for nearest-unit queries",
-        ]}
-        upcomingLibraries={["MapLibre GL JS", "Supabase Realtime"]}
-      />
-    </div>
-  );
-}
+export {
+  CommunicationSection,
+  IncidentHistorySection,
+  RescueTeamTrackingSection,
+} from "./PhaseFourSections";
 
-export function CommunicationSection() {
-  const { authContext } = useAuth();
-  return (
-    <div className="space-y-4">
-      <div>
-        <h2 className="text-xl font-bold tracking-tight text-slate-900">
-          Interdepartmental Communication
-        </h2>
-        <p className="text-sm text-slate-600">
-          Incident-scoped multi-agency coordination rooms and escalation logs for{" "}
-          <strong>{authContext?.department_name}</strong>.
-        </p>
-      </div>
-      <PendingModuleNotice
-        moduleName="Real-Time Multi-Department Incident Chat & Transfer Approvals"
-        summary="Full threaded interdepartmental messaging, assistance acceptance workflows, and resource-request approvals are scheduled for Phase 4."
-        preparedCapabilities={[
-          "communication_channels & messages PostgreSQL + Realtime RLS ready",
-          "Supporting department notifications already dispatched via Incident Management",
-        ]}
-        upcomingLibraries={["Supabase Realtime", "React Hook Form"]}
-      />
-    </div>
-  );
-}
-
-export function IncidentHistorySection() {
-  return (
-    <div className="space-y-4">
-      <div>
-        <h2 className="text-xl font-bold tracking-tight text-slate-900">Incident History</h2>
-        <p className="text-sm text-slate-600">
-          Closed incidents, report consolidation lineage, and after-action audit trail.
-        </p>
-      </div>
-      <PendingModuleNotice
-        moduleName="Resolved Incident Archive & Post-Incident Analytics"
-        summary="Historical resolved incident browsing and after-action reporting unlock alongside full deployment lifecycle completion."
-        preparedCapabilities={[
-          "Full provenance retained in incident_report_associations & incident_processing_events",
-          "Active Phase 2 inbox remains accessible under Incident Management",
-        ]}
-        upcomingLibraries={["TanStack Table", "Recharts"]}
-      />
-    </div>
-  );
-}
 

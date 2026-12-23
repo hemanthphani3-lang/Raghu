@@ -255,6 +255,12 @@ class SubmittedReportRecord {
     this.rawDescription,
     required this.ingestionStatus,
     this.linkedIncidentId,
+    this.linkedIncidentCode,
+    this.linkedIncidentStatus,
+    this.lifecycleStage = 'report_received',
+    this.lifecycleLabel = 'Report received',
+    this.authorizedEtaMinutes,
+    this.activeMissionsCount = 0,
     this.locationUnavailable = false,
     this.requiresLocationAssistance = false,
     this.isLastKnownLocation = false,
@@ -270,6 +276,12 @@ class SubmittedReportRecord {
   final String? rawDescription;
   final String ingestionStatus;
   final String? linkedIncidentId;
+  final String? linkedIncidentCode;
+  final String? linkedIncidentStatus;
+  final String lifecycleStage;
+  final String lifecycleLabel;
+  final int? authorizedEtaMinutes;
+  final int activeMissionsCount;
   final bool locationUnavailable;
   final bool requiresLocationAssistance;
   final bool isLastKnownLocation;
@@ -286,6 +298,12 @@ class SubmittedReportRecord {
       rawDescription: json['raw_description']?.toString(),
       ingestionStatus: json['ingestion_status']?.toString() ?? 'received',
       linkedIncidentId: json['linked_incident_id']?.toString(),
+      linkedIncidentCode: json['linked_incident_code']?.toString(),
+      linkedIncidentStatus: json['linked_incident_status']?.toString(),
+      lifecycleStage: json['lifecycle_stage']?.toString() ?? 'report_received',
+      lifecycleLabel: json['lifecycle_label']?.toString() ?? 'Report received',
+      authorizedEtaMinutes: (json['authorized_eta_minutes'] as num?)?.toInt(),
+      activeMissionsCount: (json['active_missions_count'] as num?)?.toInt() ?? 0,
       locationUnavailable: json['location_unavailable'] == true,
       requiresLocationAssistance: json['requires_location_assistance'] == true,
       isLastKnownLocation: json['is_last_known_location'] == true,

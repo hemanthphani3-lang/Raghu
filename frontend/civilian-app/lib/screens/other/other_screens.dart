@@ -118,24 +118,61 @@ class _ReportHistoryScreenState extends ConsumerState<ReportHistoryScreen> {
               ...syncState.remoteReports.map(
                 (rep) => Card(
                   margin: const EdgeInsets.only(bottom: 10),
-                  child: ListTile(
-                    leading: Icon(
-                      rep.isSos ? Icons.sos_rounded : Icons.verified_outlined,
-                      color: rep.isSos
-                          ? PravahColors.emergencyRed
-                          : PravahColors.operationalGreen,
-                    ),
-                    title: Text(
-                      rep.isSos
-                          ? 'One-Tap SOS (${rep.ingestionStatus})'
-                          : '${(rep.incidentCategory ?? "unclassified").replaceAll("_", " ").toUpperCase()} · ${rep.ingestionStatus}',
-                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-                    ),
-                    subtitle: Text(
-                      '${rep.rawDescription ?? "No description"}\n'
-                      'Reported: ${rep.reportedAt}'
-                      '${rep.locationUnavailable ? " · Location Assistance Flagged" : ""}',
-                      style: const TextStyle(fontSize: 12),
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(
+                              rep.isSos ? Icons.sos_rounded : Icons.verified_outlined,
+                              color: rep.isSos
+                                  ? PravahColors.emergencyRed
+                                  : PravahColors.operationalGreen,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                rep.isSos
+                                    ? 'One-Tap SOS${rep.linkedIncidentCode != null ? " (${rep.linkedIncidentCode})" : ""}'
+                                    : '${(rep.incidentCategory ?? "unclassified").replaceAll("_", " ").toUpperCase()}${rep.linkedIncidentCode != null ? " · ${rep.linkedIncidentCode}" : ""}',
+                                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: rep.lifecycleStage == 'incident_resolved_or_closed'
+                                    ? PravahColors.operationalGreenSoft
+                                    : PravahColors.operationalBlueSoft,
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Text(
+                                rep.lifecycleLabel,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: rep.lifecycleStage == 'incident_resolved_or_closed'
+                                      ? PravahColors.operationalGreen
+                                      : PravahColors.operationalBlue,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        if (rep.rawDescription != null && rep.rawDescription!.isNotEmpty)
+                          Text(rep.rawDescription!, style: const TextStyle(fontSize: 12)),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Ingestion: ${rep.ingestionStatus} · Active Units Assigned: ${rep.activeMissionsCount}'
+                          '${rep.authorizedEtaMinutes != null ? "\nEstimated Response Arrival: ~${rep.authorizedEtaMinutes} min" : ""}'
+                          '${rep.locationUnavailable ? "\nLocation Assistance Flagged" : ""}'
+                          '\nReported: ${rep.reportedAt}',
+                          style: const TextStyle(fontSize: 11, color: PravahColors.slate500),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -147,52 +184,100 @@ class _ReportHistoryScreenState extends ConsumerState<ReportHistoryScreen> {
   }
 }
 
-class NotificationsScreen extends ConsumerWidget {
+class NotificationsScreen extends ConsumerStatefulWidget {
   const NotificationsScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<NotificationsScreen> createState() => _NotificationsScreenState();
+}
+
+class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
+  @override
+  void initState() {
+    super.initState();
+    Future.microtask(() => ref.read(reportSyncProvider.notifier).fetchRemoteHistory());
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final auth = ref.watch(civilianAuthProvider);
     final syncState = ref.watch(reportSyncProvider);
     return Scaffold(
-      appBar: AppBar(title: const Text('Report Status & Notices')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Card(
-            child: ListTile(
-              leading: Icon(
-                auth.isGuest ? Icons.lock_outline : Icons.notifications_active_outlined,
-                color: PravahColors.operationalBlue,
-              ),
-              title: Text(
-                auth.isGuest
-                    ? 'Restricted Guest Session Privacy'
-                    : 'Your Submitted Report Status Updates',
-                style: const TextStyle(fontWeight: FontWeight.w700),
-              ),
-              subtitle: Text(
-                auth.isGuest
-                    ? 'Guest reporting sessions cannot subscribe to departmental alert feeds. Only your local submission acknowledgements appear below.'
-                    : 'Departmental alerts stay isolated inside authorized dispatch portals. Your personal report acknowledgements appear here.',
+      appBar: AppBar(
+        title: const Text('Report Status & Notices'),
+        actions: [
+          IconButton(
+            tooltip: 'Refresh Status',
+            onPressed: () => ref.read(reportSyncProvider.notifier).fetchRemoteHistory(),
+            icon: const Icon(Icons.refresh),
+          ),
+        ],
+      ),
+      body: RefreshIndicator(
+        onRefresh: () => ref.read(reportSyncProvider.notifier).fetchRemoteHistory(),
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Card(
+              child: ListTile(
+                leading: Icon(
+                  auth.isGuest ? Icons.lock_outline : Icons.notifications_active_outlined,
+                  color: PravahColors.operationalBlue,
+                ),
+                title: Text(
+                  auth.isGuest
+                      ? 'Restricted Guest Session Privacy'
+                      : 'Operational Report Progress Notices',
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: Text(
+                  auth.isGuest
+                      ? 'Guest reporting sessions receive sanitized lifecycle progress updates only. Pull down to refresh status.'
+                      : 'Live sanitized operational response milestones and authorized ETAs appear here without exposing rescue unit locations.',
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: 12),
-          ...syncState.queue.where((q) => q.syncState == OfflineSyncStatus.received).map(
-                (item) => Card(
-                  margin: const EdgeInsets.only(bottom: 10),
-                  child: ListTile(
-                    leading: const Icon(Icons.check_circle, color: PravahColors.operationalGreen),
-                    title: Text(item.isSos ? 'SOS Received by PRAVAH' : 'Report Processed'),
-                    subtitle: Text(
-                      'Processing status: ${item.backendProcessingStatus ?? "routed"}\n'
-                      'Incident ID: ${item.linkedIncidentId ?? "Pending"}',
-                    ),
+            const SizedBox(height: 12),
+            ...syncState.remoteReports.map(
+              (rep) => Card(
+                margin: const EdgeInsets.only(bottom: 10),
+                child: ListTile(
+                  leading: Icon(
+                    rep.lifecycleStage == 'incident_resolved_or_closed'
+                        ? Icons.verified_rounded
+                        : Icons.local_shipping_outlined,
+                    color: rep.lifecycleStage == 'incident_resolved_or_closed'
+                        ? PravahColors.operationalGreen
+                        : PravahColors.operationalBlue,
+                  ),
+                  title: Text(
+                    '${rep.lifecycleLabel}${rep.linkedIncidentCode != null ? " (${rep.linkedIncidentCode})" : ""}',
+                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                  ),
+                  subtitle: Text(
+                    'Category: ${(rep.incidentCategory ?? (rep.isSos ? "One-Tap SOS" : "Emergency")).replaceAll("_", " ")}'
+                    '${rep.authorizedEtaMinutes != null ? "\nAuthorized Estimated Arrival: ~${rep.authorizedEtaMinutes} min" : ""}'
+                    '\nAssigned Response Units: ${rep.activeMissionsCount} · Status: ${rep.linkedIncidentStatus ?? rep.ingestionStatus}',
+                    style: const TextStyle(fontSize: 12),
                   ),
                 ),
               ),
-        ],
+            ),
+            ...syncState.queue.where((q) => q.syncState == OfflineSyncStatus.received && syncState.remoteReports.isEmpty).map(
+              (item) => Card(
+                margin: const EdgeInsets.only(bottom: 10),
+                child: ListTile(
+                  leading: const Icon(Icons.check_circle, color: PravahColors.operationalGreen),
+                  title: Text(item.isSos ? 'SOS Received by PRAVAH' : 'Report Processed'),
+                  subtitle: Text(
+                    'Processing status: ${item.backendProcessingStatus ?? "routed"}\n'
+                    'Incident ID: ${item.linkedIncidentId ?? "Pending"}',
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

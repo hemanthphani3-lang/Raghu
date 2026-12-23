@@ -192,6 +192,13 @@ class ResourceRequest(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     justification: Mapped[str | None] = mapped_column(Text, nullable=True)
     response_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    approved_quantity: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    assigned_resource_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("resources.id", ondelete="SET NULL"), nullable=True
+    )
+    is_temporary_transfer: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    transfer_status: Mapped[str] = mapped_column(Text, nullable=False, default="requested")
+    released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     requested_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_utc_now
     )
@@ -226,5 +233,13 @@ class ExternalResourceRequest(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     contact_details: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     estimated_arrival_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
+    )
+    confirmed_quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    confirmed_by_profile_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("profiles.id", ondelete="SET NULL"), nullable=True
+    )
+    added_resource_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("resources.id", ondelete="SET NULL"), nullable=True
     )
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)

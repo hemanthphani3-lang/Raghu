@@ -10,7 +10,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, status
 from pydantic import ValidationError
 from starlette.datastructures import UploadFile
 
-from app.api.deps import get_incident_intelligence_service
+from app.api.deps import get_incident_intelligence_service, get_phase4_operations_service
 from app.auth.dependencies import get_guest_or_authenticated_reporter
 from app.auth.types import AuthenticatedPrincipal, GuestPrincipal
 from app.core.exceptions import ForbiddenError, ValidationFailedError
@@ -18,7 +18,9 @@ from app.core.logging import get_request_id
 from app.schemas.common import ErrorDetail
 from app.schemas.incident import CivilianReportCreateRequest, CivilianReportResponse
 from app.schemas.phase2 import ReportSubmissionOutcomeResponse
+from app.schemas.phase4 import CivilianReportLifecycleResponse
 from app.services.incident_pipeline import IncidentIntelligenceService
+from app.services.phase4_operations_service import Phase4OperationsService
 
 router = APIRouter(prefix="/reports", tags=["civilian-reports"])
 
@@ -167,19 +169,24 @@ async def submit_civilian_report(
 
 @router.get(
     "/mine",
-    response_model=list[CivilianReportResponse],
-    summary="List reports submitted by the caller only (civilian account or matching guest session)",
+    response_model=list[CivilianReportLifecycleResponse],
+    summary="List caller reports enriched with civilian-safe lifecycle progress & sanitized ETA",
 )
 def list_my_reports(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     reporter: AuthenticatedPrincipal | GuestPrincipal = Depends(get_guest_or_authenticated_reporter),
     service: IncidentIntelligenceService = Depends(get_incident_intelligence_service),
-) -> list[CivilianReportResponse]:
+    phase4_service: Phase4OperationsService = Depends(get_phase4_operations_service),
+) -> list[CivilianReportLifecycleResponse]:
     if isinstance(reporter, AuthenticatedPrincipal):
         if "report:read_own" not in reporter.permissions and reporter.role_code != "system_admin":
             raise ForbiddenError("Only civilian or restricted guest callers may read personal report history.")
-    return service.list_my_reports(reporter=reporter, limit=limit, offset=offset)
+    base_reports = service.list_my_reports(reporter=reporter, limit=limit, offset=offset)
+    return phase4_service.list_civilian_reports_lifecycle(
+        reporter=reporter,
+        base_reports=base_reports,
+    )
 
 
 @router.get(

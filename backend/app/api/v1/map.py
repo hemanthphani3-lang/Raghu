@@ -8,7 +8,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
 
-from app.api.deps import get_department_service
+from app.api.deps import get_department_service, get_phase4_operations_service
 from app.auth.dependencies import (
     get_guest_or_authenticated_reporter,
     require_capability,
@@ -25,7 +25,9 @@ from app.schemas.map import (
     GeospatialCategoryAggregate,
     RescueMapContextResponse,
 )
+from app.schemas.phase4 import DepartmentalMapLayersResponse, RescueMissionMapResponse
 from app.services.department_service import DepartmentService
+from app.services.phase4_operations_service import Phase4OperationsService
 
 router = APIRouter(tags=["gis-boundaries"])
 
@@ -178,4 +180,40 @@ def validate_civilian_gps_payload(
         location_accuracy_m=payload.location_accuracy_m,
         location_captured_at=payload.location_captured_at,
         is_sos=payload.is_sos,
+    )
+
+
+@router.get(
+    "/map/departmental/layers",
+    response_model=DepartmentalMapLayersResponse,
+    summary="Interactive MapLibre GIS layers for authorized departmental portals",
+)
+def get_departmental_map_layers(
+    hazard_type: str | None = Query(default=None),
+    severity: str | None = Query(default=None),
+    status_filter: str | None = Query(default=None),
+    principal: AuthenticatedPrincipal = Depends(require_capability("map:view_departmental")),
+    phase4_service: Phase4OperationsService = Depends(get_phase4_operations_service),
+) -> DepartmentalMapLayersResponse:
+    return phase4_service.list_departmental_map_layers(
+        principal=principal,
+        hazard_type=hazard_type,
+        severity=severity,
+        status_filter=status_filter,
+    )
+
+
+@router.get(
+    "/map/rescue/missions/{mission_id}",
+    response_model=RescueMissionMapResponse,
+    summary="Mission-scoped MapLibre GIS route & live team tracking payload for rescue app",
+)
+def get_rescue_mission_map(
+    mission_id: UUID,
+    principal: AuthenticatedPrincipal = Depends(require_capability("map:view_rescue")),
+    phase4_service: Phase4OperationsService = Depends(get_phase4_operations_service),
+) -> RescueMissionMapResponse:
+    return phase4_service.get_rescue_mission_map(
+        mission_id=mission_id,
+        principal=principal,
     )

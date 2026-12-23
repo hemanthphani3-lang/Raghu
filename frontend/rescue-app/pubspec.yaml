@@ -19,6 +19,11 @@ dependencies:
   flutter_svg: ^2.0.16
   connectivity_plus: ^6.1.1
   flutter_secure_storage: ^9.2.4
+  geolocator: ^14.0.2
+  maplibre_gl: ^0.28.1
+  sqflite: ^2.4.8
+  path_provider: ^2.1.6
+  path: ^1.9.1
 
 dev_dependencies:
   flutter_test:

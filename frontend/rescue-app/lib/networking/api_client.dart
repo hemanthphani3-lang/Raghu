@@ -89,6 +89,196 @@ class RescueApiClient {
     }
   }
 
+  Future<List<RescueMissionRecord>> fetchMissions({String? statusFilter}) async {
+    try {
+      final res = await _dio.get<List<dynamic>>(
+        '/api/v1/missions',
+        queryParameters: statusFilter != null && statusFilter.isNotEmpty
+            ? {'status_filter': statusFilter}
+            : null,
+      );
+      return (res.data ?? <dynamic>[])
+          .whereType<Map<String, dynamic>>()
+          .map(RescueMissionRecord.fromJson)
+          .toList(growable: false);
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  Future<RescueMissionRecord> fetchMissionDetail(String missionId) async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>('/api/v1/missions/$missionId');
+      return RescueMissionRecord.fromJson(res.data ?? <String, dynamic>{});
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  Future<RescueMissionRecord> transitionMissionStatus(
+    String missionId, {
+    required String newStatus,
+    required String summary,
+    int? casualtiesAssisted,
+    Map<String, dynamic>? fieldNotes,
+  }) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/api/v1/missions/$missionId/status',
+        data: {
+          'new_status': newStatus,
+          'summary': summary,
+          if (casualtiesAssisted != null) 'casualties_assisted': casualtiesAssisted,
+          if (fieldNotes != null) 'field_notes': fieldNotes,
+        },
+      );
+      return RescueMissionRecord.fromJson(res.data ?? <String, dynamic>{});
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  Future<RescueTeamGpsSnapshot> sendMissionTelemetry(
+    String missionId, {
+    required double latitude,
+    required double longitude,
+    double? accuracyM,
+    double? headingDeg,
+    double? speedMps,
+    String? recordedAt,
+  }) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/api/v1/missions/$missionId/telemetry',
+        data: {
+          'location': {'latitude': latitude, 'longitude': longitude},
+          if (accuracyM != null) 'accuracy_m': accuracyM,
+          if (headingDeg != null && headingDeg >= 0 && headingDeg <= 360) 'heading_deg': headingDeg,
+          if (speedMps != null && speedMps >= 0) 'speed_mps': speedMps,
+          if (recordedAt != null) 'recorded_at': recordedAt,
+        },
+      );
+      return RescueTeamGpsSnapshot.fromJson(res.data ?? <String, dynamic>{});
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  Future<RescueMissionMapData> fetchRescueMissionMap(String missionId) async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>('/api/v1/map/rescue/missions/$missionId');
+      return RescueMissionMapData.fromJson(res.data ?? <String, dynamic>{});
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  Future<List<RescueNotificationItem>> fetchNotifications() async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>('/api/v1/notifications');
+      final raw = res.data?['items'] as List<dynamic>? ?? <dynamic>[];
+      return raw
+          .whereType<Map<String, dynamic>>()
+          .map(RescueNotificationItem.fromJson)
+          .toList(growable: false);
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  Future<List<RescueChannelItem>> fetchChannels() async {
+    try {
+      final res = await _dio.get<List<dynamic>>('/api/v1/coordination/channels');
+      return (res.data ?? <dynamic>[])
+          .whereType<Map<String, dynamic>>()
+          .map(RescueChannelItem.fromJson)
+          .toList(growable: false);
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  Future<RescueChannelItem> ensureTacticalChannel({
+    required String missionId,
+    required String incidentId,
+    String? name,
+  }) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/api/v1/coordination/channels/ensure',
+        data: {
+          'channel_type': 'mission_tactical',
+          'mission_id': missionId,
+          'incident_id': incidentId,
+          if (name != null) 'name': name,
+        },
+      );
+      return RescueChannelItem.fromJson(res.data ?? <String, dynamic>{});
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  Future<List<RescueMessageItem>> fetchChannelMessages(String channelId, {String? since}) async {
+    try {
+      final res = await _dio.get<List<dynamic>>(
+        '/api/v1/coordination/channels/$channelId/messages',
+        queryParameters: since != null ? {'since': since} : null,
+      );
+      return (res.data ?? <dynamic>[])
+          .whereType<Map<String, dynamic>>()
+          .map(RescueMessageItem.fromJson)
+          .toList(growable: false);
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  Future<RescueMessageItem> sendChannelMessage(
+    String channelId, {
+    required String body,
+    String messageType = 'text',
+  }) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/api/v1/coordination/channels/$channelId/messages',
+        data: {
+          'channel_id': channelId,
+          'message_type': messageType,
+          'body': body,
+          'metadata': const <String, dynamic>{},
+        },
+      );
+      return RescueMessageItem.fromJson(res.data ?? <String, dynamic>{});
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  Future<void> createBackupResourceRequest({
+    required String incidentId,
+    required String targetDepartmentId,
+    required String capabilityCode,
+    required int quantity,
+    required String justification,
+  }) async {
+    try {
+      await _dio.post<Map<String, dynamic>>(
+        '/api/v1/coordination/resource-requests',
+        data: {
+          'incident_id': incidentId,
+          'target_department_id': targetDepartmentId,
+          'requested_capability_code': capabilityCode,
+          'requested_quantity': quantity,
+          'priority_level': 'high',
+          'justification': justification,
+        },
+      );
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
   AppApiException _mapError(DioException e) {
     final status = e.response?.statusCode;
     final data = e.response?.data;
