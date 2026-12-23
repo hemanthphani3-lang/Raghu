@@ -29,7 +29,7 @@ const QUICK_ACCESS_ACCOUNTS = [
     ariaLabel: "Quick Access Developer Analyst",
     label: "Developer Analyst",
     email: "dev@pravah.local",
-    subtitle: "developer_analyst · Telemetry & Simulation Console",
+    subtitle: "developer_analyst · Telemetry, GIS & Department Provisioning",
   },
   {
     key: "system_admin",

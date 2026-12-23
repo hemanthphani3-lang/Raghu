@@ -60,6 +60,24 @@ vi.mock("@/features/auth/AuthContext", () => ({
         rescue_teams: [],
         routes: [],
       }),
+      listDepartmentsAdmin: async () => [],
+      createDepartment: async (payload: { code: string; name: string; short_name: string; category: "disaster_force" }) => ({
+        id: "dept-new-1",
+        code: payload.code,
+        name: payload.name,
+        short_name: payload.short_name,
+        category: payload.category,
+        is_active: true,
+        is_emergency_response_eligible: true,
+        assigned_hazard_categories: [],
+        admins: [],
+        admin_emails: [],
+        employee_count: 0,
+        active_team_count: 0,
+        created_at: "2026-12-23T00:00:00Z",
+        updated_at: "2026-12-23T00:00:00Z",
+      }),
+      updateDepartment: vi.fn(),
       getPhase2AnalyticsSummary: async () => ({
         total_reports_received: 5,
         unique_incidents_created: 3,
@@ -343,7 +361,7 @@ function makeRoleAuth(code: string, scope: "developer" | "system" | "department"
     account_status: "active",
     authorized_capabilities:
       scope === "developer" || scope === "system"
-        ? ["health:read", "analytics:read_geospatial_aggregates"]
+        ? ["health:read", "analytics:read_geospatial_aggregates", "admin:manage_departments"]
         : ["profile:read_own"],
     profile: {
       id: "dev-user-1",
@@ -357,7 +375,7 @@ function makeRoleAuth(code: string, scope: "developer" | "system" | "department"
     },
     permissions:
       scope === "developer" || scope === "system"
-        ? ["health:read", "analytics:read_geospatial_aggregates"]
+        ? ["health:read", "analytics:read_geospatial_aggregates", "admin:manage_departments"]
         : ["profile:read_own"],
     workspace_scope: scope,
     issued_at: "2026-12-22T15:00:00Z",
@@ -511,5 +529,29 @@ describe("PRAVAH Developer Monitoring Portal", () => {
     await waitFor(() => {
       expect(mockSignInWithPassword).toHaveBeenCalledWith("dev@pravah.local", "env-quick-secret");
     });
+  });
+
+  it("allows developer_analyst role to create a new department via DepartmentMonitoringSection", async () => {
+    const { DepartmentMonitoringSection } = await import(
+      "@/features/sections/DepartmentMonitoringSection"
+    );
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <DepartmentMonitoringSection />
+      </QueryClientProvider>,
+    );
+
+    const createToggle = await screen.findByRole("button", { name: /Create Department/i });
+    fireEvent.click(createToggle);
+
+    fireEvent.change(screen.getByLabelText(/Department Code/i), { target: { value: "coastal_security" } });
+    fireEvent.change(screen.getByLabelText(/Department Name/i), { target: { value: "Coastal Security Patrol" } });
+    fireEvent.change(screen.getByLabelText(/Short Name/i), { target: { value: "CSP" } });
+    fireEvent.submit(screen.getByLabelText(/Department Code/i).closest("form")!);
+
+    expect(
+      await screen.findByText(/Department "Coastal Security Patrol" \(coastal_security\) created/i),
+    ).toBeInTheDocument();
   });
 });

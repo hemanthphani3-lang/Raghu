@@ -55,6 +55,7 @@ def verify_supabase_jwt(token: str, settings: Settings) -> VerifiedJwtClaims:
                 algorithms=[alg],
                 audience="authenticated",
                 issuer=expected_issuer,
+                leeway=30,
             )
         else:
             if not settings.supabase_jwt_secret:
@@ -65,6 +66,7 @@ def verify_supabase_jwt(token: str, settings: Settings) -> VerifiedJwtClaims:
                 algorithms=["HS256"],
                 audience="authenticated",
                 issuer=expected_issuer,
+                leeway=30,
             )
     except UnauthorizedError:
         raise

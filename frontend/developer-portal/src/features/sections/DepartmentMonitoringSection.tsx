@@ -111,6 +111,8 @@ export function DepartmentMonitoringSection() {
       setAdminName("");
       setAdminPassword("");
       void qc.invalidateQueries({ queryKey: ["dev-departments-admin-all"] });
+      void qc.invalidateQueries({ queryKey: ["dev-active-departments-filter"] });
+      void qc.invalidateQueries({ queryKey: ["dev-geospatial-summary"] });
     },
     onError: (err) => setActionError(normalizeApiError(err).message),
   });
@@ -128,6 +130,8 @@ export function DepartmentMonitoringSection() {
       setEditAdminName("");
       setEditAdminPassword("");
       void qc.invalidateQueries({ queryKey: ["dev-departments-admin-all"] });
+      void qc.invalidateQueries({ queryKey: ["dev-active-departments-filter"] });
+      void qc.invalidateQueries({ queryKey: ["dev-geospatial-summary"] });
     },
     onError: (err) => setActionError(normalizeApiError(err).message),
   });
@@ -144,8 +148,23 @@ export function DepartmentMonitoringSection() {
     e.preventDefault();
     setActionError(null);
     setActionMessage(null);
+    const normalizedCode = code
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_]+/g, "_")
+      .replace(/^_+|_+$/g, "");
+    if (!/^[a-z][a-z0-9_]{1,63}$/.test(normalizedCode)) {
+      setActionError(
+        "Department code must start with a lowercase letter and contain 2-64 lowercase letters, digits, or underscores (e.g. coastal_security).",
+      );
+      return;
+    }
+    if (provisionAdmin && adminPassword.trim().length > 0 && adminPassword.trim().length < 8) {
+      setActionError("Initial department administrator password must be at least 8 characters.");
+      return;
+    }
     createMutation.mutate({
-      code: code.trim().toLowerCase(),
+      code: normalizedCode,
       name: name.trim(),
       short_name: shortName.trim().toUpperCase(),
       category,
@@ -237,9 +256,8 @@ export function DepartmentMonitoringSection() {
 
       {!canManage && (
         <Alert variant="info">
-          Read-only view: signed in as <code>{authContext?.role.code}</code>. Sign in with{" "}
-          <strong>System Administrator</strong> (<code>admin@pravah.local</code>) to create, edit, assign admins, or
-          activate/deactivate departments.
+          Read-only view: signed in as <code>{authContext?.role.code}</code>. Requires Developer or System
+          Administrator authorization to create, edit, assign admins, or activate/deactivate departments.
         </Alert>
       )}
 
@@ -408,6 +426,7 @@ export function DepartmentMonitoringSection() {
                     <Input
                       id="new-adm-pass"
                       type="password"
+                      minLength={8}
                       placeholder="Required for new Supabase account"
                       value={adminPassword}
                       onChange={(e) => setAdminPassword(e.target.value)}

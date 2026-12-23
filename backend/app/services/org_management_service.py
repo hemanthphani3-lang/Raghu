@@ -90,6 +90,7 @@ class OrgManagementService:
             "Content-Type": "application/json",
         }
         normalized_email = email.strip().lower()
+        last_error_detail: str | None = None
         try:
             with httpx.Client(timeout=15.0) as client:
                 if password:
@@ -107,15 +108,28 @@ class OrgManagementService:
                         uid = resp.json().get("id")
                         if uid:
                             return UUID(str(uid))
+                    try:
+                        err_body = resp.json()
+                        last_error_detail = (
+                            err_body.get("msg")
+                            or err_body.get("message")
+                            or err_body.get("error_description")
+                            or err_body.get("error")
+                        )
+                    except Exception:
+                        last_error_detail = resp.text[:200] if resp.text else None
 
-                # If user already exists or password wasn't passed (existing account lookup)
-                list_resp = client.get(
-                    f"{base_url}/auth/v1/admin/users",
-                    headers=headers,
-                    params={"per_page": 200},
-                )
-                if list_resp.status_code == 200:
-                    for u in list_resp.json().get("users", []):
+                # If user already exists or password wasn't passed (existing account lookup across pages)
+                for page_num in range(1, 6):
+                    list_resp = client.get(
+                        f"{base_url}/auth/v1/admin/users",
+                        headers=headers,
+                        params={"page": page_num, "per_page": 200},
+                    )
+                    if list_resp.status_code != 200:
+                        break
+                    users = list_resp.json().get("users", [])
+                    for u in users:
                         if str(u.get("email", "")).lower() == normalized_email:
                             uid = str(u["id"])
                             if password:
@@ -129,9 +143,12 @@ class OrgManagementService:
                                     },
                                 )
                             return UUID(uid)
+                    if len(users) < 200:
+                        break
                 if password:
+                    detail_suffix = f" ({last_error_detail})" if last_error_detail else ""
                     raise ValidationFailedError(
-                        f"Unable to provision Supabase Auth user for {normalized_email}."
+                        f"Unable to provision Supabase Auth user for {normalized_email}{detail_suffix}."
                     )
                 raise NotFoundError(
                     f"No existing Supabase Auth user found for '{normalized_email}'. Provide a password (min 8 chars) to create a new login."
@@ -174,9 +191,26 @@ class OrgManagementService:
         *,
         department_id: UUID,
         admin_input: DepartmentAdminAssignInput,
-    ) -> None:
+    ) -> UUID:
+        norm_email = str(admin_input.email).strip().lower()
+        existing_prof = conn.execute(
+            text(
+                """
+                SELECT p.id, r.scope::text AS scope
+                FROM public.profiles p
+                JOIN public.roles r ON r.id = p.role_id
+                WHERE LOWER(p.email) = :em
+                """
+            ),
+            {"em": norm_email},
+        ).mappings().first()
+        if existing_prof is not None and existing_prof["scope"] in ("system", "developer"):
+            raise ConflictError(
+                f"Account '{norm_email}' holds a system/developer scope and cannot be reassigned as a department admin."
+            )
+
         uid = self._provision_or_resolve_supabase_user(
-            email=str(admin_input.email),
+            email=norm_email,
             full_name=admin_input.full_name.strip(),
             password=admin_input.password,
             role_code="department_admin",
@@ -201,13 +235,14 @@ class OrgManagementService:
                 "uid": uid,
                 "did": department_id,
                 "fn": admin_input.full_name.strip(),
-                "em": str(admin_input.email).strip().lower(),
+                "em": norm_email,
                 "ph": admin_input.phone,
             },
         )
+        return uid
 
     # -------------------------------------------------------------------------
-    # 1. Dynamic Department Administration (Developer Portal — system_admin)
+    # 1. Dynamic Department Administration (Developer Portal & System Admin)
     # -------------------------------------------------------------------------
 
     def list_departments_admin(self) -> list[DepartmentAdminDetailResponse]:
@@ -333,20 +368,48 @@ class OrgManagementService:
                 },
             ).scalar_one()
 
+            admin_uid: UUID | None = None
             if payload.admin_user is not None:
-                self._ensure_department_admin(conn, department_id=dept_id, admin_input=payload.admin_user)
+                admin_uid = self._ensure_department_admin(conn, department_id=dept_id, admin_input=payload.admin_user)
 
             # Seed default department internal coordination channel seamlessly
-            conn.execute(
+            dept_ch_id = conn.execute(
                 text(
                     """
                     INSERT INTO public.communication_channels (channel_code, name, channel_type)
-                    VALUES (:ccode, :cname, 'department_internal')
-                    ON CONFLICT (channel_code) DO NOTHING
+                    VALUES (:ccode, :cname, CAST('department_internal' AS public.channel_type))
+                    ON CONFLICT (channel_code) DO UPDATE SET name = EXCLUDED.name
+                    RETURNING id
                     """
                 ),
                 {"ccode": f"dept-{payload.code.strip().lower()}", "cname": f"{payload.short_name.strip()} Command Room"},
-            )
+            ).scalar_one()
+
+            if admin_uid is not None:
+                conn.execute(
+                    text(
+                        """
+                        INSERT INTO public.channel_memberships (channel_id, profile_id, department_id, member_role)
+                        VALUES (:cid, :pid, :did, CAST('member' AS public.channel_member_role))
+                        ON CONFLICT (channel_id, profile_id) DO NOTHING
+                        """
+                    ),
+                    {"cid": dept_ch_id, "pid": admin_uid, "did": dept_id},
+                )
+                interdept_id = conn.execute(
+                    text("SELECT id FROM public.communication_channels WHERE channel_code = 'PRAVAH-INTERDEPT-OPS'")
+                ).scalar_one_or_none()
+                if interdept_id is not None:
+                    conn.execute(
+                        text(
+                            """
+                            INSERT INTO public.channel_memberships (channel_id, profile_id, department_id, member_role)
+                            VALUES (:cid, :pid, :did, CAST('member' AS public.channel_member_role))
+                            ON CONFLICT (channel_id, profile_id) DO NOTHING
+                            """
+                        ),
+                        {"cid": interdept_id, "pid": admin_uid, "did": dept_id},
+                    )
 
         all_items = self.list_departments_admin()
         return next(d for d in all_items if d.id == dept_id)
@@ -528,8 +591,33 @@ class OrgManagementService:
     ) -> EmployeeRecordResponse:
         target_dept_id = self._resolve_target_department(principal, department_id)
         engine = self._require_engine()
+        norm_email = str(payload.email).strip().lower()
+        with engine.connect() as conn:
+            existing_prof = conn.execute(
+                text(
+                    """
+                    SELECT p.id, p.department_id, r.scope::text AS scope, p.is_active
+                    FROM public.profiles p
+                    JOIN public.roles r ON r.id = p.role_id
+                    WHERE LOWER(p.email) = :em
+                    """
+                ),
+                {"em": norm_email},
+            ).mappings().first()
+            if existing_prof is not None:
+                if existing_prof["scope"] not in ("department", "rescue") or (
+                    existing_prof["department_id"] is not None and existing_prof["department_id"] != target_dept_id
+                ):
+                    raise ConflictError(
+                        f"Email '{norm_email}' already belongs to another department or portal workspace."
+                    )
+                if existing_prof["is_active"]:
+                    raise ConflictError(
+                        f"Employee '{norm_email}' is already registered in this department. Use Edit to modify details or reset password."
+                    )
+
         uid = self._provision_or_resolve_supabase_user(
-            email=str(payload.email),
+            email=norm_email,
             full_name=payload.full_name.strip(),
             password=payload.password,
             role_code=payload.role_code,
@@ -976,14 +1064,26 @@ class OrgManagementService:
             conn.execute(
                 text(
                     """
-                    UPDATE public.rescue_personnel
-                    SET team_id = :tid,
-                        is_team_lead = :is_lead,
-                        updated_at = TIMEZONE('UTC', NOW())
-                    WHERE profile_id = :pid
+                    INSERT INTO public.rescue_personnel (
+                        profile_id, department_id, team_id, badge_number, duty_status, is_team_lead, is_active
+                    )
+                    VALUES (
+                        :pid, :did, :tid, :badge, CAST('standby' AS public.duty_status), :is_lead, TRUE
+                    )
+                    ON CONFLICT (profile_id) DO UPDATE
+                      SET team_id = EXCLUDED.team_id,
+                          is_team_lead = EXCLUDED.is_team_lead,
+                          is_active = TRUE,
+                          updated_at = TIMEZONE('UTC', NOW())
                     """
                 ),
-                {"tid": team_id, "is_lead": is_lead, "pid": pid},
+                {
+                    "pid": pid,
+                    "did": department_id,
+                    "tid": team_id,
+                    "badge": f"EMP-{str(pid)[:6].upper()}",
+                    "is_lead": is_lead,
+                },
             )
 
     def list_rescue_teams(

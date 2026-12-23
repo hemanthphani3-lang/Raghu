@@ -948,41 +948,48 @@ export function RescueTeamManagementSection() {
 
               <div className="space-y-2">
                 <Label>Select Available Department Personnel ({memberIds.length} / {capacity} selected)</Label>
-                <div className="grid max-h-56 gap-2 overflow-y-auto rounded-md border border-slate-200 bg-white p-2.5 sm:grid-cols-2">
-                  {employees.map((emp) => {
-                    const { selectable, reason } = isEmployeeSelectableForTeam(emp);
-                    const checked = memberIds.includes(emp.profile_id);
-                    const overCap = !checked && memberIds.length >= capacity;
-                    return (
-                      <label
-                        key={emp.profile_id}
-                        className={`flex items-center justify-between rounded border px-2.5 py-2 text-xs ${
-                          selectable && !overCap
-                            ? "cursor-pointer border-slate-200 hover:bg-slate-50"
-                            : "cursor-not-allowed border-slate-100 bg-slate-50 opacity-60"
-                        }`}
-                      >
-                        <span className="flex items-center gap-2">
-                          <input
-                            type="checkbox"
-                            disabled={!selectable || overCap}
-                            checked={checked}
-                            onChange={() =>
-                              toggleMember(memberIds, setMemberIds, leaderId, setLeaderId, emp.profile_id)
-                            }
-                          />
-                          <span>
-                            <strong className="text-slate-900">{emp.full_name}</strong>{" "}
-                            <span className="text-slate-500">({emp.employee_code})</span>
+                {employees.length === 0 ? (
+                  <p className="rounded-md border border-dashed border-slate-300 bg-white p-3 text-xs text-slate-600">
+                    No employees found for this department yet. Register employees in{" "}
+                    <strong>Employee Management</strong> first, then select them here to form your rescue team.
+                  </p>
+                ) : (
+                  <div className="grid max-h-56 gap-2 overflow-y-auto rounded-md border border-slate-200 bg-white p-2.5 sm:grid-cols-2">
+                    {employees.map((emp) => {
+                      const { selectable, reason } = isEmployeeSelectableForTeam(emp);
+                      const checked = memberIds.includes(emp.profile_id);
+                      const overCap = !checked && memberIds.length >= capacity;
+                      return (
+                        <label
+                          key={emp.profile_id}
+                          className={`flex items-center justify-between rounded border px-2.5 py-2 text-xs ${
+                            selectable && !overCap
+                              ? "cursor-pointer border-slate-200 hover:bg-slate-50"
+                              : "cursor-not-allowed border-slate-100 bg-slate-50 opacity-60"
+                          }`}
+                        >
+                          <span className="flex items-center gap-2">
+                            <input
+                              type="checkbox"
+                              disabled={!selectable || overCap}
+                              checked={checked}
+                              onChange={() =>
+                                toggleMember(memberIds, setMemberIds, leaderId, setLeaderId, emp.profile_id)
+                              }
+                            />
+                            <span>
+                              <strong className="text-slate-900">{emp.full_name}</strong>{" "}
+                              <span className="text-slate-500">({emp.employee_code})</span>
+                            </span>
                           </span>
-                        </span>
-                        <Badge variant={selectable ? "success" : "neutral"} className="text-[10px]">
-                          {reason ?? emp.availability_status}
-                        </Badge>
-                      </label>
-                    );
-                  })}
-                </div>
+                          <Badge variant={selectable ? "success" : "neutral"} className="text-[10px]">
+                            {reason ?? emp.availability_status}
+                          </Badge>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               <div className="space-y-2">

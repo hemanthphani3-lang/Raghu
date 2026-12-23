@@ -348,3 +348,18 @@ def test_civilian_app_contains_zero_interactive_map_dependencies_or_components()
         content = dart_file.read_text(encoding="utf-8")
         assert "package:maplibre" not in content.lower()
         assert "maplibre_gl" not in content.lower()
+
+
+def test_org_management_capabilities_enable_developers_and_departments() -> None:
+    for dev_role in ("developer_analyst", "developer_monitor", "system_admin"):
+        assert "admin:manage_departments" in ROLE_CAPABILITIES[dev_role]
+
+    assert "department:manage_employees" in ROLE_CAPABILITIES["department_admin"]
+    assert "department:manage_teams" in ROLE_CAPABILITIES["department_admin"]
+    assert "department:manage_teams" in ROLE_CAPABILITIES["department_officer"]
+    assert "department:manage_teams" in ROLE_CAPABILITIES["department_dispatcher"]
+
+    for non_mgr in ("civilian", "rescue_personnel"):
+        assert "admin:manage_departments" not in ROLE_CAPABILITIES[non_mgr]
+        assert "department:manage_employees" not in ROLE_CAPABILITIES[non_mgr]
+        assert "department:manage_teams" not in ROLE_CAPABILITIES[non_mgr]

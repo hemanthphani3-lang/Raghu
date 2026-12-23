@@ -457,6 +457,76 @@ vi.mock("@/features/auth/AuthContext", () => ({
       listExternalRequests: async () => [],
       listMissions: async () => [],
       listChannels: async () => [],
+      listEmployees: async () => [
+        {
+          profile_id: "emp-1",
+          personnel_id: "pers-1",
+          department_id: "11111111-1111-4111-8111-000000000001",
+          department_code: "police",
+          department_name: "Police Department",
+          team_id: null,
+          team_code: null,
+          team_name: null,
+          employee_code: "POL-101",
+          full_name: "Inspector Kavya",
+          email: "kavya.pol@pravah.local",
+          phone: null,
+          designation: "Inspector",
+          role_code: "rescue_personnel",
+          role_name: "Rescue Personnel",
+          capabilities: ["crowd_control"],
+          availability_status: "standby" as const,
+          is_team_lead: false,
+          is_active: true,
+          created_at: "2026-12-23T00:00:00Z",
+        },
+      ],
+      createEmployee: async (payload: { full_name: string; employee_code: string; email: string; role_code: string }) => ({
+        profile_id: "emp-2",
+        personnel_id: "pers-2",
+        department_id: "11111111-1111-4111-8111-000000000001",
+        department_code: "police",
+        department_name: "Police Department",
+        team_id: null,
+        team_code: null,
+        team_name: null,
+        employee_code: payload.employee_code,
+        full_name: payload.full_name,
+        email: payload.email,
+        phone: null,
+        designation: "Responder",
+        role_code: payload.role_code,
+        role_name: "Rescue Personnel",
+        capabilities: [],
+        availability_status: "standby" as const,
+        is_team_lead: false,
+        is_active: true,
+        created_at: "2026-12-23T00:00:00Z",
+      }),
+      updateEmployee: vi.fn(),
+      listRescueTeams: async () => [],
+      createRescueTeam: async (payload: { team_code: string; name: string; capacity: number }) => ({
+        id: "team-new-1",
+        department_id: "11111111-1111-4111-8111-000000000001",
+        department_code: "police",
+        department_name: "Police Department",
+        team_code: payload.team_code,
+        name: payload.name,
+        status: "standby" as const,
+        capacity: payload.capacity,
+        active_available_members_count: 1,
+        linked_resource_id: "res-team-1",
+        linked_resource_code: `TEAM-POL-${payload.team_code}`,
+        leader_profile_id: "emp-1",
+        leader_name: "Inspector Kavya",
+        capabilities: [],
+        base_location: { latitude: 17.7118, longitude: 83.3025 },
+        is_active: true,
+        members: [],
+        created_at: "2026-12-23T00:00:00Z",
+        updated_at: "2026-12-23T00:00:00Z",
+      }),
+      updateRescueTeam: vi.fn(),
     },
     signInWithPassword: mockSignInWithPassword,
     refreshProfile: vi.fn(),
@@ -700,5 +770,54 @@ describe("PRAVAH Unified Departmental Portal", () => {
     await waitFor(() => {
       expect(mockSignInWithPassword).toHaveBeenCalledWith("police@pravah.local", "env-quick-secret");
     });
+  });
+
+  it("allows a department admin to register an employee and form a rescue team with department personnel", async () => {
+    const policeAdmin = makeDepartmentAuth(
+      "police",
+      "Police Department",
+      "11111111-1111-4111-8111-000000000001",
+    );
+    policeAdmin.role.code = "department_admin";
+    policeAdmin.permissions = [
+      "profile:read_own",
+      "department:read",
+      "department:manage_employees",
+      "department:manage_teams",
+      "resource:read_department",
+    ];
+    mockAuthContext = policeAdmin;
+
+    const { EmployeeManagementSection, RescueTeamManagementSection } = await import(
+      "@/features/sections/DepartmentOrgSection"
+    );
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <EmployeeManagementSection />
+        <RescueTeamManagementSection />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText(/Inspector Kavya/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Register Employee/i }));
+    fireEvent.change(screen.getByLabelText(/Full Name/i), { target: { value: "Sgt. Vikram" } });
+    fireEvent.change(screen.getByLabelText(/Employee \/ Badge ID/i), { target: { value: "POL-202" } });
+    fireEvent.change(screen.getByLabelText(/Login Email/i), { target: { value: "vikram.pol@pravah.local" } });
+    fireEvent.change(screen.getByLabelText(/Initial Password/i), { target: { value: "Pravah!2026" } });
+    fireEvent.submit(screen.getByLabelText(/Login Email/i).closest("form")!);
+    expect(await screen.findByText(/Registered Sgt\. Vikram \(POL-202\)/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Create Rescue Team/i }));
+    fireEvent.change(screen.getByLabelText(/Team Code/i), { target: { value: "POL-DELTA-01" } });
+    fireEvent.change(screen.getByLabelText(/Team Name/i), { target: { value: "Delta Quick Response" } });
+    const memberCheckboxes = screen.getAllByRole("checkbox").filter((el) =>
+      el.closest("label")?.textContent?.includes("Inspector Kavya"),
+    );
+    expect(memberCheckboxes.length).toBeGreaterThan(0);
+    fireEvent.click(memberCheckboxes[0]);
+    fireEvent.submit(screen.getByLabelText(/Team Code/i).closest("form")!);
+    expect(await screen.findByText(/Rescue Team "Delta Quick Response" \(POL-DELTA-01\) created/i)).toBeInTheDocument();
   });
 });

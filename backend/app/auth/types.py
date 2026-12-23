@@ -153,6 +153,7 @@ ROLE_CAPABILITIES: dict[str, tuple[str, ...]] = {
     ),
     "developer_analyst": (
         "health:read",
+        "admin:manage_departments",
         "department:read",
         "incident:read_analytical",
         "allocation:read_analytical",
@@ -163,6 +164,7 @@ ROLE_CAPABILITIES: dict[str, tuple[str, ...]] = {
     ),
     "developer_monitor": (
         "health:read",
+        "admin:manage_departments",
         "department:read",
         "incident:read_analytical",
         "allocation:read_analytical",
